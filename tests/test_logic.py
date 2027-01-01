@@ -1,12 +1,13 @@
-import json
+import sys
 from pathlib import Path
 
 import pytest
 
-from wc3host import balance, maps, protocol, ratings, webui
+from wc3host import balance, maps, protocol, ratings, system, webui
 from wc3host.config import Config, Profile, expand_lobby_name
 from wc3host.protocol import Lobby
 from wc3host.store import Store
+from wc3host.ui.window import offline_status
 
 
 def lobby(teams, open_per_team=0, capacity=None):
@@ -146,6 +147,18 @@ def test_config_round_trip_and_broken_file(tmp_path):
     config.path.write_text("{oops")
     assert Config(tmp_path).profile == Profile()
     assert (tmp_path / "config.broken.json").exists()
+
+
+def test_finds_running_programs():
+    assert system.is_running(Path(sys._base_executable).name)
+    assert not system.is_running("no such program.exe")
+
+
+def test_offline_status_tells_what_to_do():
+    assert "not running" in offline_status(None, True)
+    assert "Install" in offline_status(99, False)
+    assert "connecting" in offline_status(5, True)
+    assert "Restart" in offline_status(99, True)
 
 
 OTHER = b"<html>\r\n<body>\xff other bot <script src='index.js'></script></body>\n</html>"

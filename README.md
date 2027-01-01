@@ -14,6 +14,9 @@ fills in the routine work (welcome, bans, balance, start) and opens the next lob
 2. Sign in to Battle.net and wait until the status says *Connected*.
 3. In **Hosting**, choose a map and press **Start hosting**.
 
+The tool and the game can be started in any order. If Warcraft III was already running when the link
+was installed, the tool asks you to restart the game.
+
 You can also host a game in Warcraft III yourself. The tool picks up any lobby you host, and the
 commands, bans and balancing work there too. Lobbies of other players are shown but never changed.
 

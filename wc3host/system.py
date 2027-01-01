@@ -1,9 +1,11 @@
 """Windows specifics: find Warcraft III, its settings and its launcher."""
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import sys
+from ctypes import wintypes
 from pathlib import Path
 
 if sys.platform == "win32":
@@ -62,6 +64,37 @@ def local_files_allowed() -> bool:
 def allow_local_files() -> None:
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _GAME_KEY) as key:
         winreg.SetValueEx(key, _LOCAL_FILES, 0, winreg.REG_DWORD, 1)
+
+
+class _Process(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                ("parent", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
+                ("name", wintypes.WCHAR * 260)]
+
+
+def is_running(program: str = "Warcraft III.exe") -> bool:
+    """Look the program up in Windows' process list. The process itself is not opened."""
+    if sys.platform != "win32":
+        return False
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    for function in (kernel.Process32FirstW, kernel.Process32NextW):
+        function.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Process)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if snapshot in (None, wintypes.HANDLE(-1).value):
+        return False
+    try:
+        entry = _Process(size=ctypes.sizeof(_Process))
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.name.casefold() == program.casefold():
+                return True
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+        return False
+    finally:
+        kernel.CloseHandle(snapshot)
 
 
 def launch_game() -> bool:

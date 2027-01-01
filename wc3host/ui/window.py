@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from time import monotonic
+
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QTabWidget,
                                QVBoxLayout, QWidget)
@@ -12,6 +14,20 @@ from .lobby import LobbyPage
 from .records import AccessPage, RatingsPage, ResultsPage
 from .settings import SettingsPage
 from .widgets import button
+
+
+CONNECT_GRACE = 30  # seconds a running game gets to report in
+
+
+def offline_status(running_for: float | None, linked: bool) -> str:
+    """What to tell the host while there is no connection. None: the game is not running."""
+    if running_for is None:
+        return "Warcraft III is not running"
+    if not linked:
+        return "Warcraft III is running. Install the link, then restart the game"
+    if running_for < CONNECT_GRACE:
+        return "Warcraft III is running, connecting…"
+    return "Warcraft III is running without the link. Restart the game"
 
 
 class MainWindow(QMainWindow):
@@ -67,6 +83,8 @@ class MainWindow(QMainWindow):
         self.settings.maps_changed.connect(self.hosting.scan)
         self.hosting.changed.connect(lambda: self.lobby.refresh(force=True))
         self._check_link()
+        self._running_since: float | None = None
+        self._next_look = 0.0
         self.timer = QTimer(self, interval=250)
         self.timer.timeout.connect(self._tick)
         self.timer.start()
@@ -74,14 +92,31 @@ class MainWindow(QMainWindow):
 
     def _tick(self) -> None:
         self.engine.tick()
+        self._look_for_game()
         self.refresh()
+
+    def _look_for_game(self) -> None:
+        now = monotonic()
+        if self.demo or now < self._next_look:
+            return
+        self._next_look = now + 2
+        if self.engine.phase is not Phase.OFFLINE:
+            self._running_since = None  # a lost connection gets a new grace period
+        elif not system.is_running():
+            self._running_since = None
+        elif self._running_since is None:
+            self._running_since = now
 
     def refresh(self) -> None:
         e = self.engine
-        self.status.setText(e.status())
+        offline = e.phase is Phase.OFFLINE and not self.demo
+        running = self._running_since is not None
+        self.status.setText(offline_status(
+            monotonic() - self._running_since if running else None, self._linked)
+            if offline else e.status())
         color = {Phase.OFFLINE: "#c25b56", Phase.IDLE: "#93a0b4"}.get(e.phase, "#69b36b")
         self.dot.setStyleSheet(f"color: {color}; font-size: 14pt;")
-        self.launch.setVisible(e.phase is Phase.OFFLINE and not self.demo)
+        self.launch.setVisible(offline and not running)
         self.host.setText("Stop hosting" if e.hosting else "Start hosting")
         self.host.setEnabled(e.hosting or e.phase is not Phase.OFFLINE)
         self.lobby.refresh()
@@ -92,7 +127,8 @@ class MainWindow(QMainWindow):
         self.lobby.refresh(force=True)
 
     def _check_link(self) -> None:
-        self.banner.setVisible(not self.demo and not self.settings.linked())
+        self._linked = self.settings.linked()
+        self.banner.setVisible(not self.demo and not self._linked)
 
     def _toggle(self) -> None:
         if self.engine.hosting:
