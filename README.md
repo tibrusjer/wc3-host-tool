@@ -34,6 +34,7 @@ To build a single `.exe`: `pip install -r requirements-dev.txt`, then
 - Map rotation, rehosting, numbered lobby names, welcome and repeated messages
 - A profile per kind of game
 - Reads players, teams and author from the map file, and remembers your settings per map
+- Favourite maps, kept at the top of the list
 - Tells you about newer versions of your maps, in your maps folder and in open lobbies online
 - Game mode, heroes and other statistics for maps that record them (W3MMD, such as Direct Strike),
   and separate ratings per game mode

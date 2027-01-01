@@ -4,14 +4,20 @@ from dataclasses import replace
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QRect, Qt, QThread, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+                               QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QStyledItemDelegate,
+                               QVBoxLayout, QWidget)
 
 from .. import mapinfo, maps, protocol
 from ..config import Config, Profile, expand_lobby_name
 from .widgets import button, hint
+
+
+STAR = Qt.ItemDataRole.UserRole + 1
+STAR_WIDTH = 28
 
 
 class Scanner(QThread):
@@ -23,6 +29,50 @@ class Scanner(QThread):
 
     def run(self) -> None:
         self.done.emit(maps.scan(Path(self.folder)))
+
+
+class _Stars(QStyledItemDelegate):
+    """Draws a star at the right end of each row."""
+
+    def paint(self, painter, option, index) -> None:
+        on = bool(index.data(STAR))
+        area = QRect(option.rect)
+        option.rect.setRight(area.right() - STAR_WIDTH)
+        super().paint(painter, option, index)
+        painter.save()
+        font = painter.font()
+        font.setPixelSize(16)
+        painter.setFont(font)
+        painter.setPen(QColor("#d3a542" if on else "#566072"))
+        area.setLeft(area.right() - STAR_WIDTH)
+        painter.drawText(area, Qt.AlignmentFlag.AlignCenter, "★" if on else "☆")
+        painter.restore()
+
+
+class MapList(QListWidget):
+    starred = Signal(QListWidgetItem)
+
+    def __init__(self):
+        super().__init__()
+        self.setItemDelegate(_Stars(self))
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def _on_star(self, event) -> bool:
+        item = self.itemAt(event.position().toPoint())
+        if (item is None or event.button() != Qt.MouseButton.LeftButton
+                or event.position().x() < self.visualItemRect(item).right() - STAR_WIDTH):
+            return False
+        self.starred.emit(item)
+        return True
+
+    def mousePressEvent(self, event) -> None:
+        if not self._on_star(event):
+            super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        # Two quick clicks on a star are two changes, and never choose the map.
+        if not self._on_star(event):
+            super().mouseDoubleClickEvent(event)
 
 
 class HostingPage(QWidget):
@@ -71,7 +121,12 @@ class HostingPage(QWidget):
         box = QGroupBox("Map")
         self.search = QLineEdit(placeholderText="Search your maps", clearButtonEnabled=True)
         self.search.textChanged.connect(self._filter)
-        self.found = QListWidget()
+        self.only_stars = QPushButton("★ Favourites")
+        self.only_stars.setCheckable(True)
+        self.only_stars.setToolTip("Show only your favourite maps")
+        self.only_stars.toggled.connect(lambda _on: self._filter())
+        self.found = MapList()
+        self.found.starred.connect(self._star)
         self.found.itemChanged.connect(self._ticked)
         self.found.itemDoubleClicked.connect(
             lambda item: self._set_maps([item.data(Qt.ItemDataRole.UserRole)]))
@@ -95,9 +150,13 @@ class HostingPage(QWidget):
         layout.addWidget(self.current)
         layout.addWidget(self.about)
         layout.addWidget(self.update_row)
-        layout.addWidget(self.search)
+        line = QHBoxLayout()
+        line.addWidget(self.search, 1)
+        line.addWidget(self.only_stars)
+        layout.addLayout(line)
         layout.addWidget(self.found, 1)
-        layout.addWidget(hint("Double-click to host one map. Tick several to take turns."))
+        layout.addWidget(hint("Double-click to host one map. Tick several to take turns. "
+                              "Click a star to keep a map at the top."))
         layout.addLayout(row)
         return box
 
@@ -170,6 +229,9 @@ class HostingPage(QWidget):
     def _switch_version(self) -> None:
         newer = self._newer()
         if newer and newer[2]:
+            stars = self.config.settings.favourites
+            if newer[0] in stars and newer[2] not in stars:
+                stars[stars.index(newer[0])] = newer[2]
             self._set_maps([newer[2] if m == newer[0] else m for m in self.config.profile.maps])
 
     def _filter(self) -> None:
@@ -178,8 +240,13 @@ class HostingPage(QWidget):
         known = {str(f.path) for f in self._files}
         shown = [f for f in self._files
                  if all(w in str(f.path)[len(base):].casefold() for w in words)]
-        shown.sort(key=lambda f: str(f.path) not in chosen)  # chosen maps first
-        rows = [] if words else [(m, Path(m).stem, m) for m in chosen if m not in known]
+        stars = set(self.config.settings.favourites)
+        only = self.only_stars.isChecked()
+        if only:
+            shown = [f for f in shown if str(f.path) in stars]
+        # chosen maps first, then favourites
+        shown.sort(key=lambda f: (str(f.path) not in chosen, str(f.path) not in stars))
+        rows = [] if words or only else [(m, Path(m).stem, m) for m in chosen if m not in known]
         rows += [(str(f.path), f.title + ("   (online only)" if f.cloud_only else ""),
                   f"{f.path}\n{f.size / 1e6:.1f} MB") for f in shown[:1500]]
         self.found.blockSignals(True)
@@ -188,10 +255,26 @@ class HostingPage(QWidget):
             item = QListWidgetItem(title)
             item.setData(Qt.ItemDataRole.UserRole, path)
             item.setToolTip(tip)
+            item.setData(STAR, path in stars)
             item.setCheckState(Qt.CheckState.Checked if path in chosen else Qt.CheckState.Unchecked)
             self.found.addItem(item)
         self.found.blockSignals(False)
-        self.count.setText(f"{len(shown)} of {len(self._files)} maps")
+        self.count.setText("Click the star next to a map to add it here" if only and not stars
+                           else f"{len(shown)} of {len(self._files)} maps")
+
+    def _star(self, item: QListWidgetItem) -> None:
+        path, stars = item.data(Qt.ItemDataRole.UserRole), self.config.settings.favourites
+        on = path not in stars
+        if on:
+            stars.append(path)
+        else:
+            stars.remove(path)
+        self.config.save()
+        bar = self.found.verticalScrollBar()
+        place = bar.value()
+        self._filter()
+        # The map moved to or from the top: keep the rows under the mouse where they were.
+        bar.setValue(place + (1 if on else -1) if place else 0)
 
     def _ticked(self, item: QListWidgetItem) -> None:
         path, maps_now = item.data(Qt.ItemDataRole.UserRole), self.config.profile.maps

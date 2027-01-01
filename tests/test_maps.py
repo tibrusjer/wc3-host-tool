@@ -246,3 +246,34 @@ def test_game_details_window(window):  # noqa: F811
     assert dialog.table.item(1, 1).text() == "Far Seer 5, Lich"
     store.set_details(game, "", {}, "g")
     GameDialog(store.game(game), window)
+
+
+def test_favourite_maps(window, tmp_path):  # noqa: F811
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    for name in ("C 1.0", "C 1.1"):
+        (tmp_path / f"{name}.w3x").write_bytes(b"")
+    page = window.hosting
+    window.show()
+    page._scanned(maps.scan(tmp_path))
+
+    def titles():
+        return [page.found.item(i).text() for i in range(page.found.count())]
+
+    def click(row, method=QTest.mouseClick):
+        box = page.found.visualItemRect(page.found.item(row))
+        method(page.found.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+               QPoint(box.right() - 8, box.center().y()))
+    assert titles() == ["A", "B", "C 1.0", "C 1.1"]
+    click(2)
+    assert titles() == ["C 1.0", "A", "B", "C 1.1"] and not page.config.profile.maps
+    page._set_maps([str(tmp_path / "B.w3x")])
+    assert titles() == ["B", "C 1.0", "A", "C 1.1"]
+    page.only_stars.setChecked(True)
+    assert titles() == ["C 1.0"]
+    assert Config(tmp_path).settings.favourites == [str(tmp_path / "C 1.0.w3x")]
+    page._set_maps([str(tmp_path / "C 1.0.w3x")])
+    page.switch.click()  # the star follows to the new version
+    assert titles() == ["C 1.1"]
+    click(0, QTest.mouseDClick)
+    assert titles() == [] and page.config.profile.maps == [str(tmp_path / "C 1.1.w3x")]

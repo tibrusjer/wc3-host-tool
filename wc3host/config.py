@@ -54,6 +54,7 @@ class Settings:
     discord_url: str = ""
     split_modes: bool = True
     check_maps: bool = True
+    favourites: list[str] = field(default_factory=list)  # map paths
     active_profile: str = "Default"
 
 
