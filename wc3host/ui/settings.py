@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QSpinBox, QVBoxLayout, QWidget)
+
+from .. import system, webui
+from ..config import Config
+from .widgets import button, hint
+
+
+class SettingsPage(QWidget):
+    changed = Signal()
+    maps_changed = Signal()
+
+    def __init__(self, config: Config, demo: bool = False):
+        super().__init__()
+        self.config = config
+        s = config.settings
+
+        box = QGroupBox("Connection to Warcraft III")
+        form = QFormLayout(box)
+        self.install_dir = QLineEdit(s.install_dir, readOnly=True)
+        form.addRow("Game folder", self._with_button(self.install_dir, self._pick_install))
+        self.state = QLabel()
+        self.state.setWordWrap(True)
+        form.addRow("Link", self.state)
+        row = QHBoxLayout()
+        self.add = button("Install link", self.install, primary=True)
+        self.drop = button("Remove link", self._remove)
+        row.addWidget(self.add)
+        row.addWidget(self.drop)
+        row.addStretch()
+        form.addRow("", row)
+        form.addRow("", hint(
+            "Puts this tool's own page in the game's webui folder and turns on Warcraft III's “Allow "
+            "Local Files” setting. The game loads only one such page, so LGNbot and similar tools cannot "
+            "connect while the link is installed. Their page is set aside unchanged and returns with "
+            "“Remove link”. Restart Warcraft III after either step."))
+
+        box.setEnabled(not demo)  # the demo must not touch the real game
+
+        folders = QGroupBox("Maps")
+        form = QFormLayout(folders)
+        self.maps_dir = QLineEdit(s.maps_dir, readOnly=True)
+        form.addRow("Maps folder", self._with_button(self.maps_dir, self._pick_maps))
+
+        chat = QGroupBox("Chat commands")
+        form = QFormLayout(chat)
+        prefix = QLineEdit(s.command_prefix)
+        prefix.setMaxLength(2)
+        prefix.setMaximumWidth(60)
+        prefix.textEdited.connect(lambda t: self._set("command_prefix", t.strip()))
+        form.addRow("Prefix", prefix)
+        form.addRow("", hint("Avoid “!”: Warcraft III has its own !swap and !kick commands."))
+        form.addRow("", self._check("player_commands", "Everyone may use help, stats, teams and status"))
+
+        results = QGroupBox("Results")
+        form = QFormLayout(results)
+        minutes = QSpinBox(minimum=0, maximum=120, suffix=" min", value=s.min_game_minutes)
+        minutes.setMaximumWidth(110)
+        minutes.valueChanged.connect(lambda v: self._set("min_game_minutes", v))
+        form.addRow("Do not count games shorter than", minutes)
+        form.addRow("", self._check("auto_apply_results", "Apply the suggested winner without asking"))
+        form.addRow("", hint("Only use this on maps that end with a proper victory or defeat. Leaving "
+                             "early looks like a loss."))
+
+        layout = QVBoxLayout(self)
+        for group in (box, folders, chat, results):
+            layout.addWidget(group)
+        layout.addStretch()
+        self.refresh()
+
+    @staticmethod
+    def _with_button(field: QLineEdit, slot) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.addWidget(field)
+        row.addWidget(button("Change…", slot))
+        return row
+
+    def _check(self, name: str, label: str) -> QCheckBox:
+        w = QCheckBox(label)
+        w.setChecked(getattr(self.config.settings, name))
+        w.toggled.connect(lambda v: self._set(name, v))
+        return w
+
+    def _set(self, name: str, value) -> None:
+        setattr(self.config.settings, name, value)
+        self.config.save()
+
+    def linked(self) -> bool:
+        folder = self.config.settings.install_dir
+        return bool(folder) and webui.is_installed(folder) and system.local_files_allowed()
+
+    def refresh(self) -> None:
+        linked = self.linked()
+        folder = self.config.settings.install_dir
+        other = bool(folder) and webui.other_page(folder)
+        self.state.setText("Installed" if linked else
+                           "Not installed. Another tool's page is active." if other else "Not installed")
+        self.add.setEnabled(bool(self.config.settings.install_dir) and not linked)
+        self.drop.setEnabled(linked)
+
+    def install(self) -> None:
+        folder = self.config.settings.install_dir
+        if not folder:
+            self._pick_install()
+            folder = self.config.settings.install_dir
+            if not folder:
+                return
+        try:
+            webui.install(folder)
+            system.allow_local_files()
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Install link", f"The link was not installed.\n\n{error}")
+        else:
+            QMessageBox.information(self, "Install link",
+                                    "Installed. Restart Warcraft III if it is running.")
+        self.refresh()
+        self.changed.emit()
+
+    def _remove(self) -> None:
+        try:
+            webui.uninstall(self.config.settings.install_dir)
+        except OSError as error:
+            QMessageBox.warning(self, "Remove link", str(error))
+        self.refresh()
+        self.changed.emit()
+
+    def _pick_install(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Warcraft III folder", self.install_dir.text())
+        if not folder:
+            return
+        if not Path(folder, "_retail_").is_dir():
+            QMessageBox.warning(self, "Warcraft III folder",
+                                "Choose the folder that contains “_retail_”.")
+            return
+        self._set("install_dir", str(Path(folder)))
+        self.install_dir.setText(str(Path(folder)))
+        self.refresh()
+        self.changed.emit()
+
+    def _pick_maps(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Maps folder", self.maps_dir.text())
+        if folder:
+            self._set("maps_dir", str(Path(folder)))
+            self.maps_dir.setText(str(Path(folder)))
+            self.maps_changed.emit()

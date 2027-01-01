@@ -1,0 +1,108 @@
+"""Profiles and settings, stored as one JSON file."""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+from .protocol import MAX_LOBBY_NAME_BYTES
+
+
+@dataclass
+class Profile:
+    """Everything that describes how one kind of game is hosted."""
+    maps: list[str] = field(default_factory=list)  # hosted in rotation
+    lobby_name: str = "{map} #{n}"
+    counter: int = 1
+    private: bool = False
+    password: str = ""
+    speed: int = 2
+    observers: int = 0
+    visibility: int = 0
+    lock_teams: bool = True
+    teams_together: bool = True
+    shared_control: bool = False
+    random_races: bool = False
+    random_hero: bool = False
+    host_seat: str = "play"  # play | observe
+    leave_on_load: bool = False
+    start_mode: str = "full"  # manual | players | full
+    start_players: int = 8
+    start_delay: int = 10
+    auto_balance: bool = False
+    rehost: bool = True
+    rehost_delay: int = 15
+    rating_group: str = ""  # empty: derived from the map name
+    min_elo: int = 0
+    min_games: int = 0
+    welcome: str = "Welcome {name}! Rating {elo} ({games} games). Type .help for commands."
+    announcement: str = ""
+    announcement_minutes: int = 3
+
+
+@dataclass
+class Settings:
+    install_dir: str = ""
+    maps_dir: str = ""
+    command_prefix: str = "."
+    player_commands: bool = True
+    min_game_minutes: int = 3
+    auto_apply_results: bool = False
+    active_profile: str = "Default"
+
+
+def data_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base, "WC3HostTool")
+
+
+def _load(cls, raw):
+    """Build a dataclass from JSON, skipping unknown keys and wrong types."""
+    obj = cls()
+    if isinstance(raw, dict):
+        for f in fields(cls):
+            value = raw.get(f.name)
+            if type(value) is type(getattr(obj, f.name)):
+                setattr(obj, f.name, value)
+    return obj
+
+
+class Config:
+    def __init__(self, folder: Path):
+        self.path = folder / "config.json"
+        self.settings = Settings()
+        self.profiles: dict[str, Profile] = {"Default": Profile()}
+        folder.mkdir(parents=True, exist_ok=True)
+        if self.path.exists():
+            try:
+                raw = json.loads(self.path.read_text("utf-8"))
+                self.settings = _load(Settings, raw.get("settings"))
+                loaded = {str(k): _load(Profile, v) for k, v in raw.get("profiles", {}).items()}
+                self.profiles = loaded or self.profiles
+            except (ValueError, AttributeError):
+                # Keep the unreadable file for the user instead of overwriting it.
+                self.path.replace(self.path.with_suffix(".broken.json"))
+        if self.settings.active_profile not in self.profiles:
+            self.settings.active_profile = next(iter(self.profiles))
+
+    @property
+    def profile(self) -> Profile:
+        return self.profiles[self.settings.active_profile]
+
+    def save(self) -> None:
+        raw = {"settings": asdict(self.settings),
+               "profiles": {k: asdict(v) for k, v in self.profiles.items()}}
+        temp = self.path.with_suffix(".tmp")
+        temp.write_text(json.dumps(raw, indent=2, ensure_ascii=False), "utf-8")
+        temp.replace(self.path)
+
+
+def expand_lobby_name(pattern: str, number: int, map_title: str) -> str:
+    """Fill in {n} and {map}. Only the map part is shortened to fit the game's limit."""
+    text = pattern.replace("{n}", str(number))
+    room = MAX_LOBBY_NAME_BYTES - len(text.replace("{map}", "").encode())
+    if "{map}" in text:
+        title = map_title.replace("_", " ").encode()[:max(room, 0)].decode(errors="ignore").strip()
+        text = text.replace("{map}", title, 1).replace("{map}", "")
+    return text.encode()[:MAX_LOBBY_NAME_BYTES].decode(errors="ignore").strip()

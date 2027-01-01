@@ -1,0 +1,74 @@
+"""Windows specifics: find Warcraft III, its settings and its launcher."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+if sys.platform == "win32":
+    import winreg
+
+_GAME_KEY = r"Software\Blizzard Entertainment\Warcraft III"
+_LOCAL_FILES = "Allow Local Files"
+_UNINSTALL = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+
+
+def _registry(root, key: str, name: str):
+    try:
+        with winreg.OpenKey(root, key) as handle:
+            return winreg.QueryValueEx(handle, name)[0]
+    except OSError:
+        return None
+
+
+def _candidates(registry_name: str, folder: str):
+    if sys.platform != "win32":
+        return
+    location = _registry(winreg.HKEY_LOCAL_MACHINE, rf"{_UNINSTALL}\{registry_name}",
+                         "InstallLocation")
+    if location:
+        yield Path(location)
+    for variable in ("ProgramFiles(x86)", "ProgramFiles"):
+        if os.environ.get(variable):
+            yield Path(os.environ[variable], folder)
+    for drive in "CDEFGH":
+        for parent in ("", "Games", "Games\\Battle.net", "Battle.net"):
+            yield Path(f"{drive}:\\", parent, folder)
+
+
+def find_install() -> Path | None:
+    return next((p for p in _candidates("Warcraft III", "Warcraft III")
+                 if (p / "_retail_").is_dir()), None)
+
+
+def find_maps() -> Path | None:
+    """Documents\\Warcraft III\\Maps, also when Documents lives in OneDrive."""
+    documents = None
+    if sys.platform == "win32":
+        documents = _registry(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", "Personal")
+    folder = Path(os.path.expandvars(documents) if documents else Path.home() / "Documents",
+                  "Warcraft III", "Maps")
+    return folder if folder.is_dir() else None
+
+
+def local_files_allowed() -> bool:
+    return sys.platform == "win32" and _registry(
+        winreg.HKEY_CURRENT_USER, _GAME_KEY, _LOCAL_FILES) == 1
+
+
+def allow_local_files() -> None:
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _GAME_KEY) as key:
+        winreg.SetValueEx(key, _LOCAL_FILES, 0, winreg.REG_DWORD, 1)
+
+
+def launch_game() -> bool:
+    """Start Warcraft III through Battle.net, which also signs in."""
+    for folder in _candidates("Battle.net", "Battle.net"):
+        program = folder / "Battle.net.exe"
+        if program.is_file():
+            subprocess.Popen([str(program), "--exec=launch W3"], close_fds=True)
+            return True
+    return False

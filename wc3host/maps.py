@@ -1,0 +1,55 @@
+"""Find custom maps and derive readable names from file names."""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+EXTENSIONS = {".w3x", ".w3m"}
+# OneDrive placeholders: opening one would download it.
+_CLOUD_ONLY = 0x00400000 | 0x00001000
+
+
+@dataclass(frozen=True)
+class MapFile:
+    path: Path
+    size: int
+    cloud_only: bool
+
+    @property
+    def title(self) -> str:
+        return self.path.stem
+
+
+def scan(folder: Path) -> list[MapFile]:
+    found = []
+    for root, _dirs, files in os.walk(folder):
+        for name in files:
+            path = Path(root, name)
+            if path.suffix.lower() not in EXTENSIONS:
+                continue
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            attributes = getattr(info, "st_file_attributes", 0)
+            found.append(MapFile(path, info.st_size, bool(attributes & _CLOUD_ONLY)))
+    return sorted(found, key=lambda m: m.title.casefold())
+
+
+def rating_group(title: str) -> str:
+    """Name shared by all versions of a map: 'Legion_TD_11.3a_TeamOZE' -> 'legion td teamoze'.
+
+    Only a guess. The profile lets the host type another group.
+    """
+    text = re.sub(r"\.w3[xm]$", "", title, flags=re.I)
+    text = re.sub(r"~\d+$", "", text)
+    text = re.sub(r"^[\s.]*\(\d+\)", "", text)
+    text = re.sub(r"[_\s]+", " ", text)
+    text = re.sub(r"v\d+(?:\.\d+)+[a-z]{0,2}\b", " ", text, flags=re.I)  # also "Mapv1.69"
+    text = re.sub(r"(?<![a-z])v(?:er(?:sion)?)?\.?\s*\d+(?:[.,]\d+)*[a-z]?\b", " ", text, flags=re.I)
+    text = re.sub(r"\b\d+(?:[.,]\d+)+[a-z]?\d*\b", " ", text, flags=re.I)
+    text = re.sub(r"\b(?:beta|final|protected|opt|fixed)\b", " ", text, flags=re.I)
+    text = re.sub(r"[-\s]+", " ", text).strip(" .-")
+    return text.casefold() or title.casefold()

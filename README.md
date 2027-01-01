@@ -1,0 +1,67 @@
+# WC3 Host Tool
+
+Hosts Warcraft III: Reforged custom games on Battle.net, for any map. It creates the lobby,
+fills in the routine work (welcome, bans, balance, start) and opens the next lobby after the game.
+
+## Start
+
+```
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python main.py
+```
+
+1. Click **Install link** once, then restart Warcraft III.
+2. Sign in to Battle.net and wait until the status says *Connected*.
+3. In **Hosting**, choose a map and press **Start hosting**.
+
+You can also host a game in Warcraft III yourself. The tool picks up any lobby you host, and the
+commands, bans and balancing work there too. Lobbies of other players are shown but never changed.
+
+`python main.py --demo` runs everything against a simulated game with separate, temporary data.
+
+To build a single `.exe`: `pip install -r requirements-dev.txt`, then
+`pyinstaller --onefile --windowed --name WC3HostTool main.py`.
+
+## Features
+
+- Automatic start when full or at a number of players, with a countdown that stops if someone leaves
+- Team balancing by rating for any number of teams, keeping team sizes on asymmetric maps
+- Ratings per map family, so all versions of a map share them
+- Ban list with import and export, admins, minimum rating or minimum games
+- Map rotation, rehosting, numbered lobby names, welcome and repeated messages
+- A profile per kind of game
+
+## Chat commands
+
+| Who | Commands |
+|---|---|
+| Everyone | `.help` `.stats [player]` `.status` `.teams` |
+| Admins | `.pubs` (wait until full, balance, start) `.pub` (balance when full) `.start [players]` `.stop` `.balance` `.swap a b` `.kick` `.ban` `.unban` `.elo player 1.8k` `.open 5` `.close 5` |
+| Host | `.addadmin` `.deladmin` |
+
+Players can be named by part of their name or by slot number. Admin rights use the full BattleTag.
+
+## Ratings
+
+Custom maps have no common way to report a winner. The tool records who played on which team, and
+suggests the winner when the game reports whether *you* won. Confirm or correct it under **Results**.
+
+## How it connects
+
+Warcraft III's menus talk to the game over a local websocket. With the game's "Allow Local Files"
+setting on, it loads `_retail_\webui\index.html`. **Install link** puts this tool's own page there,
+which reports the websocket's address. It does not read game memory. Blizzard does not document this
+interface, so a patch can break it.
+
+The game loads only one such page. The page of LGNbot or WC3 Multi-Tool is set aside unchanged as
+`index.html.before-wc3host`, and those tools (including LGNbot's game recorder) cannot connect until
+you press **Remove link** and restart the game. If one of them writes its page again, this tool shows
+the link as not installed.
+
+Data is stored in `%LOCALAPPDATA%\WC3HostTool`.
+
+## Credits
+
+The message format was learned from [wc3MultiTool](https://github.com/kgallimore/wc3MultiTool),
+[GHost Reforged](https://github.com/shideneyu/ghost-reforged) and its fork
+[w3-host-bot](https://github.com/Lilydales/w3-host-bot). Not affiliated with Blizzard Entertainment.
