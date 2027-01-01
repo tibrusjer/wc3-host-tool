@@ -225,3 +225,15 @@ def test_trace_keeps_secrets_and_other_people_out(tmp_path):
     text = (tmp_path / "game.log").read_text("utf-8")
     assert "hunter2" not in text and "Friend#1" not in text
     assert "FriendsFriendData" in text and '"success": false' in text and "99 games" in text
+
+
+def test_hosting_again_is_opt_in():
+    assert Profile().rehost is False
+
+
+def test_a_long_name_keeps_its_number():
+    from wc3host.config import expand_lobby_name, numbered
+    name = expand_lobby_name(numbered("♡" * 60, True), 123, "x")
+    assert name.endswith("♡ #123") and len(name.encode()) <= protocol.MAX_LOBBY_NAME_BYTES
+    assert expand_lobby_name("{map} #{n}", 2, "Some_Map") == "Some Map #2"
+    assert numbered("A #{n}", True) == "A #{n}" and numbered("{n}. A", False).strip(". ") == "A"

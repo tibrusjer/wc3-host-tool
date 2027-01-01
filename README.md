@@ -32,7 +32,7 @@ To build a single `.exe`: `pip install -r requirements-dev.txt`, then
 - Team balancing by rating for any number of teams, keeping team sizes on asymmetric maps
 - Ratings per map family, so all versions of a map share them
 - Ban list with import and export, admins, minimum rating or minimum games
-- Map rotation, rehosting, numbered lobby names, welcome and repeated messages
+- Map rotation, optional rehosting, numbered lobby names (#1, #2…), welcome and repeated messages
 - A profile per kind of game
 - Reads players, teams and author from the map file, and remembers your settings per map
 - Favourite maps, kept at the top of the list

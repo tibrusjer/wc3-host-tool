@@ -20,6 +20,7 @@ class Rig:
         self.config.settings.ratings = True
         p = self.config.profile
         p.maps, p.welcome, p.lobby_name = [str(self.map)], "", "TD #{n}"
+        p.rehost = True
         for key, value in profile.items():
             setattr(p, key, value)
         self.store = Store(":memory:")

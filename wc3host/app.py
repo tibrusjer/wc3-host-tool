@@ -87,3 +87,4 @@ def _prepare_demo(config: Config, folder: Path) -> None:
     profile = config.profile
     profile.maps = [str(maps / "Demo_Arena_1.2.w3x")]
     profile.start_delay, profile.rehost_delay, profile.auto_balance = 5, 5, True
+    profile.rehost = True

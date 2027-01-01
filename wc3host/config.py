@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
@@ -32,7 +33,7 @@ class Profile:
     start_players: int = 8
     start_delay: int = 10
     auto_balance: bool = False
-    rehost: bool = True
+    rehost: bool = False
     rehost_delay: int = 15
     rating_group: str = ""  # empty: derived from the map name
     min_elo: int = 0
@@ -142,8 +143,23 @@ class Config:
         temp.replace(self.path)
 
 
+NUMBER = " #{n}"  # at the end of a game name
+
+
+def numbered(pattern: str, on: bool) -> str:
+    """The pattern with or without a lobby number."""
+    if on:
+        return pattern if "{n}" in pattern else pattern.rstrip() + NUMBER
+    return re.sub(r"\s*#?\{n\}", "", pattern)
+
+
 def expand_lobby_name(pattern: str, number: int, map_title: str) -> str:
-    """Fill in {n} and {map}. Only the map part is shortened to fit the game's limit."""
+    """Fill in {n} and {map}. What is too long for the game is cut, but not the number."""
+    if pattern.endswith(NUMBER):
+        end = NUMBER.replace("{n}", str(number))
+        start = expand_lobby_name(pattern.removesuffix(NUMBER), number, map_title)
+        room = MAX_LOBBY_NAME_BYTES - len(end.encode())
+        return (start.encode()[:room].decode(errors="ignore").strip() + end).strip()
     text = pattern.replace("{n}", str(number))
     room = MAX_LOBBY_NAME_BYTES - len(text.replace("{map}", "").encode())
     if "{map}" in text:

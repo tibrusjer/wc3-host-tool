@@ -34,6 +34,7 @@ def test_host_a_game_end_to_end(app, tmp_path):
     path.write_bytes(b"")
     config.profile.maps = [str(path)]
     config.settings.ratings = True
+    config.profile.rehost = True
     config.profile.start_delay, config.profile.auto_balance = 3, True
     config.settings.min_game_minutes, config.settings.auto_apply_results = 0, True
     store = Store(":memory:")

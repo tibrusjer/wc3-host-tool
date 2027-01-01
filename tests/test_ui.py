@@ -162,3 +162,19 @@ def test_the_dot_is_green_as_soon_as_the_game_is_connected(window):
     window.engine.connected()
     window.refresh()
     assert window.status.text() == "Connected" and "#69b36b" in window.dot.styleSheet()
+
+
+def test_lobbies_can_be_numbered_with_one_click(window):
+    page, p = window.hosting, window.hosting.config.profile
+    p.lobby_name, p.counter = "Direct Strike ♡ Mixed", 7
+    page.load()
+    assert not page.number.isChecked() and page.next_number.isHidden()
+    page.number.setChecked(True)
+    assert p.counter == 1 and page.preview.text().endswith("Direct Strike ♡ Mixed #1")
+    page.next_number.setValue(2)
+    assert p.counter == 2 and page.preview.text().endswith("Mixed #2")
+    p.counter = 3  # as the engine does after opening a lobby
+    page.refresh_counter()
+    assert page.preview.text().endswith("Mixed #3") and page.next_number.value() == 3
+    page.number.setChecked(False)
+    assert p.lobby_name == "Direct Strike ♡ Mixed" and page.next_number.isHidden()

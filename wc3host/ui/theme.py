@@ -27,7 +27,7 @@ QPushButton#primary:disabled { background: #3a3222; color: #8a7b59; border-color
 QCheckBox::indicator, QListWidget::indicator { width: 15px; height: 15px; border: 1px solid #5b6880; border-radius: 3px;
   background: #1c222b; }
 QCheckBox::indicator:hover, QCheckBox:focus::indicator { border-color: #f0c869; }
-QCheckBox::indicator:checked, QListWidget::indicator:checked { background: #d3a542; border: 4px solid #1c222b; outline: none; }
+QCheckBox::indicator:checked, QListWidget::indicator:checked { width: 9px; height: 9px; background: #d3a542; border: 4px solid #1c222b; outline: none; }
 QLabel#hint { color: #93a0b4; }
 QLabel#title { font-size: 13pt; font-weight: 600; }
 QFrame#banner { background: #3a2f17; border: 1px solid #7a6025; border-radius: 6px; }

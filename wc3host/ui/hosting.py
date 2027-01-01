@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
                                QVBoxLayout, QWidget)
 
 from .. import mapinfo, maps, protocol
-from ..config import Config, Profile, expand_lobby_name
+from ..config import Config, Profile, expand_lobby_name, numbered
 from .widgets import button, hint
 
 
@@ -308,7 +308,17 @@ class HostingPage(QWidget):
         form = self._group(layout, "Game")
         form.addRow("Game name", self._text("lobby_name"))
         self.preview = hint("")
+        self.preview.setWordWrap(False)
         form.addRow("", self.preview)
+        self.number = QCheckBox("Number the lobbies")
+        self.number.toggled.connect(self._number_lobbies)
+        self.next_number = self._number("counter", 1, 999999)
+        self.next_number.setPrefix("next: #")
+        line = QHBoxLayout()
+        line.addWidget(self.number)
+        line.addWidget(self.next_number)
+        line.addStretch()
+        form.addRow("", line)
         self.start = self._choice("start_mode", [
             ("When the lobby is full", "full"), ("At a number of players", "players"),
             ("Only when I say so", "manual")])
@@ -334,7 +344,6 @@ class HostingPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         form = self._group(layout, "Lobby")
-        form.addRow("Next number {n}", self._number("counter", 1, 999999))
         form.addRow("Password", self._text("password"))
         form.addRow("Countdown before start", self._number("start_delay", 3, 300, " s"))
         form.addRow("Wait before the next lobby", self._number("rehost_delay", 0, 600, " s"))
@@ -342,7 +351,7 @@ class HostingPage(QWidget):
         form = self._group(layout, "Your seat")
         form.addRow("You", self._choice("host_seat", [
             ("Play", "play"), ("Move to an observer slot", "observe")]))
-        form.addRow("", self._check("leave_on_load", "Leave when the game loads and host the next one"))
+        form.addRow("", self._check("leave_on_load", "Leave when the game loads"))
         form.addRow("", hint("Both need referees or full observers below."))
 
         form = self._group(layout, "Who may join")
@@ -424,6 +433,16 @@ class HostingPage(QWidget):
         self._derived()
         self.changed.emit()
 
+    def _number_lobbies(self, on: bool) -> None:
+        if self._loading:
+            return
+        p = self.config.profile
+        p.lobby_name = numbered(p.lobby_name, on)
+        if on:
+            p.counter = 1
+        self._show_values()
+        self._store()
+
     def show_ratings(self) -> None:
         """Options that need ratings are only there while the host uses them."""
         on = self.config.settings.ratings
@@ -445,6 +464,11 @@ class HostingPage(QWidget):
         self.start.setItemText(0, "When the lobby is full" + (f" ({people})" if people else ""))
         self._show_update()
         self.preview.setText("Shown as: " + expand_lobby_name(p.lobby_name, p.counter, title))
+        on = "{n}" in p.lobby_name  # also when typed by hand
+        self.number.blockSignals(True)
+        self.number.setChecked(on)
+        self.number.blockSignals(False)
+        self.next_number.setVisible(on)
         self.players.setEnabled(p.start_mode == "players")
         self.group.setPlaceholderText(maps.rating_group(title) if p.maps else "")
 
