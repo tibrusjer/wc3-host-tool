@@ -13,6 +13,7 @@ from .bridge import Bridge
 from .config import Config, data_dir
 from .engine import Engine
 from .store import Store
+from .trace import Trace
 from .ui.theme import STYLE
 from .ui.window import MainWindow
 from .webui import PORT
@@ -51,8 +52,16 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
 
     store = Store(folder / "host.sqlite3")
     store.close_unfinished()
-    engine = Engine(config, store, bridge.send)
+    trace = Trace(folder / "game.log")
+
+    def send(message: str, payload: dict) -> None:
+        trace.sent(message, payload)
+        bridge.send(message, payload)
+    engine = Engine(config, store, send)
     window = MainWindow(config, engine, demo)
+    bridge.connected.connect(lambda: trace.note("connected"))
+    bridge.disconnected.connect(lambda: trace.note("disconnected"))
+    bridge.message.connect(trace.received)
     bridge.connected.connect(engine.connected)
     bridge.disconnected.connect(engine.disconnected)
     bridge.message.connect(engine.handle)
@@ -64,6 +73,7 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
     code = app.exec()
     bridge.close()
     store.close()
+    trace.close()
     return code
 
 

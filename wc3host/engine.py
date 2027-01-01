@@ -30,6 +30,7 @@ CREATE_TIMEOUT = 20
 CREATE_ATTEMPTS = 3
 START_TIMEOUT = 30
 PROBE_EVERY = 10
+TRY_ANYWAY = 6  # seconds to wait for proof of being online
 CHAT_GAP = 0.5
 RETRY_KICK = 4
 KICK_ATTEMPTS = 5
@@ -80,6 +81,7 @@ class Engine:
         self.until = 0.0  # end of COOLDOWN
 
         self._since = 0.0
+        self._online = False  # announced once at sign-in, so remembered from then on
         self._next_probe = 0.0
         self._probes = 0
         self._failures = 0
@@ -176,6 +178,7 @@ class Engine:
         if self.phase is Phase.OFFLINE:
             return
         self.on_log("Warcraft III disconnected")
+        self._online = False
         self._resume_game = self.phase is Phase.INGAME
         if not self._resume_game:
             self.lobby = None
@@ -202,6 +205,7 @@ class Engine:
         elif self.phase is Phase.INGAME:
             self.on_log("Hosting starts after the current game")
         elif self.phase is Phase.IDLE:
+            self.on_log("Hosting started")
             self._wait_for_menu()
         return None
 
@@ -309,6 +313,7 @@ class Engine:
             "GameList": self._on_game_list,
             "OnNetProviderChanged": self._on_provider,
             "OnNetProviderInitialized": self._on_provider,
+            "LoggedOut": self._on_logged_out,
             "UpdateUserInfo": self._on_user,
             "UpdateScoreInfo": self._on_score,
             "GameClosed": lambda _p: self._game_over(),
@@ -351,7 +356,8 @@ class Engine:
     def _on_game_list(self, payload: dict) -> None:
         if self.phase is not Phase.WAITING:
             return
-        if protocol.has_online_listing(payload):
+        self._online |= protocol.has_online_listing(payload)
+        if self._online:
             self._create()
         elif self._probes == 1:  # an empty or LAN list: ask the client to go online
             self._probes += 1
@@ -359,10 +365,17 @@ class Engine:
 
     def _on_provider(self, payload: dict) -> None:
         info = payload.get("message")
-        online = payload.get("providerId") == "BNET" or (
-            isinstance(info, dict) and info.get("isOnline") is True)
-        if online and self.phase is Phase.WAITING and self._probes:
+        if "providerId" in payload:
+            self._online = payload["providerId"] == "BNET"
+        elif isinstance(info, dict) and isinstance(info.get("isOnline"), bool):
+            self._online = info["isOnline"]
+        if self._online and self.phase is Phase.WAITING and self._probes:
             self._create()
+
+    def _on_logged_out(self, _payload: dict) -> None:
+        self._online = False
+        if self.phase is Phase.WAITING:
+            self.on_log("Warcraft III is signed out. Sign in to Battle.net to host.")
 
     def _create(self) -> None:
         if not self.hosting or self.lobby or self.clock() < self._retry_at:
@@ -767,8 +780,14 @@ class Engine:
     def tick(self) -> None:
         now = self.clock()
         if self.phase is Phase.WAITING:
-            if now >= self._next_probe and not self.lobby:
+            if self.lobby:
+                return
+            if now >= self._next_probe:
                 self._probe()
+            if now - self._since >= TRY_ANYWAY:
+                # Not every client state answers the questions above. A wrong guess only
+                # costs a refused request, and those are limited.
+                self._create()
         elif self.phase is Phase.CREATING:
             if now - self._since > CREATE_TIMEOUT:
                 self._create_failed("No answer to the lobby request")

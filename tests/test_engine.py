@@ -109,6 +109,27 @@ def test_goes_online_when_the_list_is_empty(rig):
     assert r.sent("CreateLobby")
 
 
+def test_remembers_going_online_before_hosting(rig):
+    r = rig()
+    r.engine.connected()
+    r.event("OnNetProviderInitialized", message={"isOnline": True})
+    r.wait(30)
+    r.engine.start_hosting()
+    r.wait(0.5)
+    r.event("GameList", games=[])
+    assert r.sent("CreateLobby")
+
+
+def test_creates_the_lobby_even_if_the_game_answers_nothing(rig):
+    r = rig()
+    r.engine.connected()
+    r.engine.start_hosting()
+    r.wait(7)
+    assert len(r.sent("CreateLobby")) == 1
+    r.wait(200)
+    assert len(r.sent("CreateLobby")) == 3 and not r.engine.hosting
+
+
 def test_gives_up_after_three_refusals(rig):
     r = rig()
     r.engine.connected()

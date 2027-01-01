@@ -61,7 +61,8 @@ The game loads only one such page. The page of LGNbot or WC3 Multi-Tool is set a
 you press **Remove link** and restart the game. If one of them writes its page again, this tool shows
 the link as not installed.
 
-Data is stored in `%LOCALAPPDATA%\WC3HostTool`.
+Data is stored in `%LOCALAPPDATA%\WC3HostTool`. `game.log` there holds the last session's exchange
+with the game, for finding problems. Chat, friends and passwords are left out.
 
 ## Credits
 

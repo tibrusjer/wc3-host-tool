@@ -7,6 +7,7 @@ from wc3host import balance, maps, protocol, ratings, system, webui
 from wc3host.config import Config, Profile, expand_lobby_name
 from wc3host.protocol import Lobby
 from wc3host.store import Store
+from wc3host.trace import Trace
 from wc3host.ui.window import offline_status
 
 
@@ -198,3 +199,15 @@ def test_link_without_another_page_leaves_nothing_behind(tmp_path, web):
     assert webui.is_installed(tmp_path)
     webui.uninstall(tmp_path)
     assert list(web.iterdir()) == []
+
+
+def test_trace_keeps_secrets_and_other_people_out(tmp_path):
+    trace = Trace(tmp_path / "game.log")
+    trace.sent("CreateLobby", {"gameName": "x", "password": "hunter2"})
+    trace.received({"messageType": "FriendsFriendData", "payload": {"name": "Friend#1"}})
+    trace.received({"messageType": "MultiplayerGameCreateResult", "payload": {"details": {"success": False}}})
+    trace.received({"messageType": "GameList", "payload": {"games": [{"id": i} for i in range(99)]}})
+    trace.close()
+    text = (tmp_path / "game.log").read_text("utf-8")
+    assert "hunter2" not in text and "Friend#1" not in text
+    assert "FriendsFriendData" in text and '"success": false' in text and "99 games" in text

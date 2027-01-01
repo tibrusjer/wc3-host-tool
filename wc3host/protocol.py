@@ -16,7 +16,6 @@ MAX_CHAT_BYTES = 240
 OBSERVER_MODES = ["No observers", "Observers on defeat", "Referees", "Full observers"]
 VISIBILITY_MODES = ["Default", "Hide terrain", "Map explored", "Always visible"]
 SPEEDS = ["Slow", "Normal", "Fast"]
-REGIONS = {"eu", "us", "usw", "use", "kr"}
 MENU_SCREENS = {"MAIN_MENU", "MULTIPLAYER_CUSTOM_GAMES_SETUP", "CUSTOM_LOBBIES"}
 
 
@@ -178,7 +177,7 @@ def split_utf8(text: str, limit: int) -> list[str]:
 def has_online_listing(payload: dict) -> bool:
     """Only Battle.net listings carry a server region, so one proves we are online."""
     return any(
-        isinstance(g, dict) and str(g.get("region") or "").lower() in REGIONS
+        isinstance(g, dict) and bool(g.get("region"))
         for g in payload.get("games") or []
     )
 
