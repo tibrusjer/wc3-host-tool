@@ -86,15 +86,16 @@ def add_all(path: Path, maps_dir: Path) -> list[Path]:
         return [add(path, maps_dir)]
     folder = target_folder(maps_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    added, present, total_left = [], 0, MAX_ZIP_TOTAL
+    added, present, too_large, total_left = [], 0, False, MAX_ZIP_TOTAL
     try:
         with zipfile.ZipFile(path) as archive:
             for info, name in _maps_in(archive):
-                if total_left <= 0:
-                    raise OSError("the zip is too large")
                 target = folder / name
                 if target.exists():
                     present += 1
+                    continue
+                if info.file_size > min(MAX_MAP, total_left):
+                    too_large = True  # the other maps can still be added
                     continue
                 part = target.with_name(name + ".part")
                 try:
@@ -105,13 +106,12 @@ def add_all(path: Path, maps_dir: Path) -> list[Path]:
                             left -= len(block)
                             written += len(block)
                             out.write(block)
-                    if left >= 0:
-                        total_left -= written
-                        if is_map(part):
-                            os.rename(part, target)
-                            added.append(target)
-                    else:
-                        raise OSError("the zip is too large")
+                    total_left -= written
+                    if left < 0:
+                        too_large = True
+                    elif is_map(part):
+                        os.rename(part, target)
+                        added.append(target)
                 finally:
                     part.unlink(missing_ok=True)
     except (RuntimeError, NotImplementedError, EOFError, zlib.error, zipfile.BadZipFile) as error:
@@ -119,7 +119,7 @@ def add_all(path: Path, maps_dir: Path) -> list[Path]:
             raise OSError("the zip is damaged or has a password") from error
     if not added:
         raise FileExistsError(f"The maps in {path.name} are already in your maps folder") if present \
-            else OSError("there is no working map in it")
+            else OSError("the zip is too large" if too_large else "there is no working map in it")
     return added
 
 

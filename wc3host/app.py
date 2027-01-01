@@ -8,7 +8,7 @@ import traceback
 from pathlib import Path
 from time import strftime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -36,6 +36,39 @@ def activate_existing(key: str = INSTANCE_KEY) -> bool:
     socket.waitForBytesWritten(500)
     socket.disconnectFromServer()
     return True
+
+
+class CrashReporter(QObject):
+    """Logs unexpected errors and tells the user. Errors may come from any thread."""
+    _crashed = Signal(str)
+
+    def __init__(self, path: Path, previous, window=None):
+        super().__init__(window)
+        self._path, self._previous, self._window = path, previous, window
+        self._showing = False
+        # Runs in this object's thread: a window may only be opened from the main one.
+        self._crashed.connect(self._show)
+
+    def hook(self, kind, value, tb) -> None:
+        text = "".join(traceback.format_exception(kind, value, tb))
+        try:
+            with open(self._path, "a", encoding="utf-8") as log:
+                log.write(f"=== {strftime('%Y-%m-%d %H:%M:%S')} ===\n{text}\n")
+        except OSError:
+            pass
+        self._crashed.emit(str(value))
+        self._previous(kind, value, tb)
+
+    def _show(self, problem: str) -> None:
+        if self._showing:
+            return
+        self._showing = True
+        try:
+            QMessageBox.critical(
+                self._window, "WC3 Host Tool",
+                f"An unexpected error occurred:\n\n{problem}\n\nDetails were saved to {self._path}.")
+        finally:
+            self._showing = False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -106,28 +139,8 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
         else:
             server = None
     previous_hook = sys.excepthook
-    handling_crash = False
-
-    def excepthook(kind, value, tb) -> None:
-        nonlocal handling_crash
-        text = "".join(traceback.format_exception(kind, value, tb))
-        try:
-            with open(folder / "crash.log", "a", encoding="utf-8") as log:
-                log.write(f"=== {strftime('%Y-%m-%d %H:%M:%S')} ===\n{text}\n")
-        except OSError:
-            pass
-        if not handling_crash:
-            handling_crash = True
-            try:
-                QMessageBox.critical(
-                    window, "WC3 Host Tool",
-                    f"An unexpected error occurred:\n\n{value}\n\n"
-                    f"Details were saved to {folder / 'crash.log'}.")
-            finally:
-                handling_crash = False
-        previous_hook(kind, value, tb)
-
-    sys.excepthook = excepthook
+    crashes = CrashReporter(folder / "crash.log", previous_hook, window)
+    sys.excepthook = crashes.hook
     bridge.connected.connect(lambda: trace.note("connected"))
     bridge.disconnected.connect(lambda: trace.note("disconnected"))
     bridge.message.connect(trace.received)

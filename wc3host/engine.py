@@ -442,7 +442,6 @@ class Engine:
         name = expand_lobby_name(p.lobby_name, p.counter, Path(path).stem)
         if not name:
             name = expand_lobby_name("{map}", p.counter, Path(path).stem)
-        self._finished_name = None
         self._set(Phase.CREATING)
         self.on_log(f"Creating lobby “{name}”")
         self._send("CreateLobby", protocol.create_lobby(

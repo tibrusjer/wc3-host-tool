@@ -25,6 +25,7 @@ class Bridge(QObject):
         super().__init__(parent)
         self._pages: list[QWebSocket] = []
         self._owner: QWebSocket | None = None
+        self._waiting: dict[QWebSocket, str] = {}  # addresses from pages that are not the owner
         self._url = ""  # contains the session id: never log it
         self._live = False
         self._game: QWebSocket | None = None
@@ -53,11 +54,14 @@ class Bridge(QObject):
         page.disconnected.connect(lambda p=page: self._page_closed(p))
 
     def _page_closed(self, page: QWebSocket) -> None:
-        if page is self._owner:
-            self._owner = None
+        self._waiting.pop(page, None)
         if page in self._pages:
             self._pages.remove(page)
             page.deleteLater()
+        if page is self._owner:
+            self._owner = None
+            if self._waiting:  # a reloaded page can report before the old one is gone
+                self._take(*next(reversed(self._waiting.items())))
 
     def _hello(self, page: QWebSocket, text: str) -> None:
         try:
@@ -70,9 +74,15 @@ class Bridge(QObject):
             return
         # Do not let another local page hijack or drop a live game session.
         if self._live and self._owner is not None and page is not self._owner:
+            self._waiting.pop(page, None)
+            self._waiting[page] = url  # pages report only once, so keep it for later
             return
+        self._take(page, url)
+
+    def _take(self, page: QWebSocket, url: str) -> None:
+        self._waiting.pop(page, None)
+        self._owner = page
         if url != self._url or not self._live:
-            self._owner = page
             self._url = url
             self._connect_game()
 
@@ -131,5 +141,6 @@ class Bridge(QObject):
             page.blockSignals(True)
             page.close()
         self._pages.clear()
+        self._waiting.clear()
         self._owner = None
         self._server.close()

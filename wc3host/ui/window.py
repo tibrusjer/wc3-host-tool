@@ -440,7 +440,8 @@ class MainWindow(QMainWindow):
         self.hosting.flush_save()
         if not self.compact and not self.demo:
             s = self.engine.config.settings
-            s.window_width, s.window_height = self.width(), self.height()
+            size = self.normalGeometry().size() if self.isMaximized() or self.isFullScreen() else self.size()
+            s.window_width, s.window_height = size.width(), size.height()
             self.engine.config.save()
         self.tray.hide()
         self.hosting.finish()

@@ -160,15 +160,16 @@ class BrowsePage(QWidget):
         for path in found:
             self._queue.append(path)
             self.noticed.emit(f"{path.name} is downloaded. Add it under Find maps")
-        if self._ready is None and self._queue:
+        if self._ready is None and self._new is None and self._queue:
             self._next_ready()
         if not found and self._watch_until and monotonic() >= self._watch_until:
             self.timer.stop()
 
-    def _next_ready(self) -> None:
+    def _next_ready(self, before: str = "") -> None:
+        """Offer the next download. `before` is what happened to the previous one."""
         if self._queue:
             self._ready, self._new = self._queue.popleft(), None
-            self._news(f"{self._ready.name} is downloaded.")
+            self._news(f"{before} {self._ready.name} is downloaded.".strip())
 
     def _news(self, text: str) -> None:
         self.news_text.setText(text)
@@ -197,7 +198,8 @@ class BrowsePage(QWidget):
                        f"{len(new)} maps from {path.name} are in your maps folder.")
             self.added.emit(str(new[0]))
         if self._queue and self._new is None:
-            self._next_ready()
+            text = self.news_text.text()
+            self._next_ready(text if text.endswith(".") else text + ".")
 
     def _host(self) -> None:
         path = self._new

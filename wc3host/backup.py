@@ -139,10 +139,7 @@ def apply_pending(folder: Path, maps_dir: str = "") -> str | None:
             try:
                 save(folder, before)
             except sqlite3.Error:
-                try:
-                    _save_raw(folder, before)
-                except OSError:
-                    before.unlink(missing_ok=True)
+                _save_raw(folder, before)  # without any copy of the old data, nothing is replaced
         for suffix in ("-journal", "-wal", "-shm"):
             (folder / (DATABASE + suffix)).unlink(missing_ok=True)
         # The database first: if that fails because it is in use, nothing has changed.
