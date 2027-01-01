@@ -1,44 +1,14 @@
 """Replays, history, notes, alerts and Discord."""
 import os
-import struct
-import zlib
 
 import pytest
 
-from test_engine import ME, rig  # noqa: F401
+from conftest import INIT, ME, w3g
 from wc3host import discord, replay
 from wc3host.balance import plan
 from wc3host.engine import Phase
 from wc3host.protocol import Lobby
 from wc3host.store import Store
-
-
-def w3g(game="L", leaves=(), messages=(), length=1200, names=("A#1", "B#1", "C#1", "D#1")):
-    """A small but complete replay. leaves: (player number, second, result)."""
-    def player(n, name):
-        return bytes([0 if n == 1 else 0x16, n]) + name.encode() + b"\0\x01\0"
-    data = b"\x10\x01\0\0" + player(1, names[0]) + game.encode() + b"\0\0settings\0" + bytes(12)
-    for n, name in enumerate(names[1:], 2):
-        data += player(n, name) + bytes(4)
-    data += b"\x39\x02" + struct.pack("<I", 3) + b"abc"
-    slots = b"".join(bytes([n, 100, 2, 0, (n - 1) // 2, 0, 0, 0, 100]) for n in range(1, len(names) + 1))
-    table = bytes([len(names)]) + slots + bytes(6)
-    data += b"\x19" + struct.pack("<H", len(table)) + table
-    for i, text in enumerate(messages):
-        action = b"\x6bMMD.Dat\0" + f"val:{i}".encode() + b"\0" + text.encode() + b"\0" + bytes(4)
-        data += b"\x1f" + struct.pack("<HH", len(action) + 2, 0) + action
-    clock = 0
-    for n, second, result in [*leaves, (None, length, 0)]:
-        while clock < second * 1000:
-            step = min(60000, second * 1000 - clock)
-            clock += step
-            data += b"\x1f" + struct.pack("<HH", 2, step)
-        if n:
-            data += b"\x17" + struct.pack("<IBII", 1, n, result, 0)
-    packer = zlib.compressobj()
-    block = packer.compress(data) + packer.flush(zlib.Z_SYNC_FLUSH)
-    head = replay.MAGIC + struct.pack("<5I", 0x44, 0, 1, len(data), 1) + b"PX3W" + struct.pack("<I", 10200)
-    return head.ljust(0x44, b"\0") + struct.pack("<III", len(block), len(data), 0) + block
 
 
 def test_replay_leavers():

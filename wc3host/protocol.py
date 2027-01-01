@@ -45,7 +45,7 @@ def coloured(text: Any) -> list[tuple[str, str]]:
 
 
 def _int(value: Any, default: int) -> int:
-    return value if isinstance(value, int) else default
+    return value if type(value) is int else default
 
 
 @dataclass(frozen=True)
@@ -106,6 +106,7 @@ class Lobby:
     team_names: dict[int, str] = field(default_factory=dict)
     map_teams: tuple[str, ...] = ()  # names from the map file
     map_title: str = ""  # the map name with its colour codes
+    private: bool | None = None
 
     @classmethod
     def parse(cls, raw: dict) -> "Lobby":
@@ -114,8 +115,9 @@ class Lobby:
         names = {
             t["team"]: plain(t.get("name"))
             for t in team_data.get("teams") or []
-            if isinstance(t, dict) and isinstance(t.get("team"), int)
+            if isinstance(t, dict) and type(t.get("team")) is int
         }
+        raw_private = raw.get("privateGame") if "privateGame" in raw else raw.get("isPrivate")
         return cls(
             name=str(raw.get("lobbyName") or ""),
             is_host=bool(raw.get("isHost")),
@@ -124,6 +126,7 @@ class Lobby:
             slots=tuple(Slot.parse(p) for p in raw.get("players") or []),
             team_names=names,
             map_title=str(map_data.get("mapName") or ""),
+            private=raw_private if isinstance(raw_private, bool) else None,
         )
 
     @property
@@ -202,10 +205,15 @@ def find_players(names: list[str], query: str) -> list[str]:
 
 def split_utf8(text: str, limit: int) -> list[str]:
     """Split text into chunks of at most `limit` UTF-8 bytes, at spaces if possible."""
+    if limit < 1:
+        return []
     text = "".join(c for c in text if c.isprintable()).strip()
     chunks: list[str] = []
     while text:
         head = text.encode()[:limit].decode(errors="ignore")
+        if not head:
+            text = text[1:].lstrip()
+            continue
         if len(head) < len(text):
             space = head.rfind(" ")
             if space > len(head) // 2:

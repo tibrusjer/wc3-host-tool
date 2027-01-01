@@ -16,6 +16,7 @@ _FILES = {"filename", "mapPath"}
 _LINE = re.compile(r"(\d\d:\d\d:\d\d )(?:([<>] \w+)(.*)|(connected|disconnected))$")
 # A text, with the key before it if it has one. The last one may be cut off.
 _TEXT = re.compile(r'(?:"(\w+)":\s*)?"((?:[^"\\]|\\.)*)("|\\?$)(\s*:)?')
+_NUMERIC_ID = re.compile(r'"(\w*(?:_id|Id|ID)|id)":\s*(\d{6,})')
 
 
 def issue_url() -> str:
@@ -44,5 +45,8 @@ def anonymous(log: str) -> str:
     for line in log.splitlines():
         found = _LINE.match(line)
         if found:
-            lines.append(found[1] + (found[4] or found[2] + _TEXT.sub(swap, found[3])))
+            body = _TEXT.sub(swap, found[3]) if found[3] is not None else ""
+            if found[3] is not None:
+                body = _NUMERIC_ID.sub(r'"\1": 0', body)
+            lines.append(found[1] + (found[4] or found[2] + body))
     return "\n".join([f"WC3 Host Tool {__version__}, Windows {platform.version()}", *lines, ""])

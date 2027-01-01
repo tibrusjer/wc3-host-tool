@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .mpq import Archive
 from .protocol import plain
+from .system import CLOUD_ONLY
 
 
 # Anybody can write any link into a map, so only pages of these sites are ever offered.
@@ -162,7 +163,7 @@ def read(path: Path) -> MapInfo:
                    info.page)
 
 
-_cache: dict[tuple[str, float], MapInfo] = {}
+_cache: dict[str, tuple[int, int, MapInfo]] = {}
 
 
 def cached(path: Path) -> MapInfo:
@@ -171,9 +172,13 @@ def cached(path: Path) -> MapInfo:
         stat = path.stat()
     except OSError:
         return MapInfo()
-    if getattr(stat, "st_file_attributes", 0) & 0x00401000:
+    if getattr(stat, "st_file_attributes", 0) & CLOUD_ONLY:
         return MapInfo()
-    key = (str(path), stat.st_mtime)
-    if key not in _cache:
-        _cache[key] = read(path)
-    return _cache[key]
+    key = str(path)
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    entry = _cache.get(key)
+    if entry is None or entry[:2] != stamp:
+        info = read(path)
+        _cache[key] = (*stamp, info)
+        return info
+    return entry[2]

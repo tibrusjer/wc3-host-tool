@@ -274,7 +274,7 @@ class Engine:
         """Back to manual: no automatic balance or start, and stop a running countdown."""
         self.auto_start, self.auto_balance = None, False
         self._balancing, self.start_at = None, None
-        if self.phase is Phase.STARTING and not self._locked:
+        if self.phase is Phase.STARTING and not self._locked and self.lobby and self.lobby.is_host:
             self._send("LobbyCancel", {})
 
     def start_now(self) -> bool:
@@ -311,7 +311,7 @@ class Engine:
         if slot is None or slot.is_self:
             return False
         if slot.key not in self._kicks:
-            self._kicks[slot.key] = Kick(slot.name, ban)
+            self._kicks[slot.key] = Kick(slot.name, ban, sent=self.clock())
             self.on_log(f"Removing {slot.name}" + (f": {reason}" if reason else ""))
             if reason:
                 self.say(f"Removing {protocol.short_name(slot.name)}: {reason}")
@@ -332,14 +332,14 @@ class Engine:
         return True
 
     def slot_command(self, command: str, index: int, **extra) -> bool:
-        """OpenSlot, CloseSlot, SetTeam or SetComputerSlot on a slot that is not ours."""
+        """OpenSlot, CloseSlot, SetTeam or SetComputerSlot."""
         if not self.managing:
             return False
         slot = next((s for s in self.lobby.slots if s.index == index), None)
-        if slot is None or slot.is_self:
+        if slot is None:
             return False
-        if command in ("OpenSlot", "CloseSlot", "SetComputerSlot") and slot.human:
-            return False  # these would throw the player out
+        if command != "SetTeam" and (slot.is_self or slot.human):
+            return False  # these would throw the player or host out
         self._send(command, {"slot": index, **extra})
         self._send("SendGameLobbySetup", {})
         return True
@@ -385,7 +385,7 @@ class Engine:
             self._send("SendGameLobbySetup", {})
         elif screen in protocol.MENU_SCREENS:
             self._game_over()
-            if self.phase is Phase.STARTING:
+            if self.phase in (Phase.LOBBY, Phase.STARTING):
                 self._lobby_lost()
 
     # Creating ------------------------------------------------------------
@@ -440,6 +440,9 @@ class Engine:
             self.stop_hosting()
             return
         name = expand_lobby_name(p.lobby_name, p.counter, Path(path).stem)
+        if not name:
+            name = expand_lobby_name("{map}", p.counter, Path(path).stem)
+        self._finished_name = None
         self._set(Phase.CREATING)
         self.on_log(f"Creating lobby “{name}”")
         self._send("CreateLobby", protocol.create_lobby(
@@ -481,6 +484,8 @@ class Engine:
             return
         if not lobby.usable or self.phase in (Phase.INGAME, Phase.OFFLINE):
             return
+        if lobby.me and lobby.me.name:
+            self.self_name = lobby.me.name
         if self.phase not in (Phase.LOBBY, Phase.STARTING):
             # After a match the client keeps reporting the lobby that started it.
             if lobby.name == self._finished_name:
@@ -507,6 +512,9 @@ class Engine:
             self.profile.counter += 1
             self.config.save()
             self.on_milestone("open")
+        else:
+            # Don't spam welcome messages to players already seated when reconnecting.
+            self._known = {s.key: s.name for s in lobby.humans if s.name}
         if self.hosting and lobby.is_host:
             self._arm_from_profile()
 
@@ -540,7 +548,7 @@ class Engine:
             return
         for slot in present.values():
             self._check_entry(slot)
-        self._send_kicks()
+        self._send_kicks(fresh=True)
         self._relist_step()
         self._check_filling()
         self._balance_step()
@@ -645,13 +653,13 @@ class Engine:
             elif r.games < p.min_games:
                 self.kick(slot.name, f"{r.games} of {p.min_games} required games")
 
-    def _send_kicks(self) -> None:
+    def _send_kicks(self, fresh: bool = False) -> None:
         now = self.clock()
         for key, kick in list(self._kicks.items()):
             slot = self.lobby.by_name(kick.name)
             if slot is None or slot.is_self:
                 del self._kicks[key]
-            elif now - kick.sent >= RETRY_KICK or not kick.attempts:
+            elif (fresh and not kick.attempts) or now - kick.sent >= RETRY_KICK:
                 if kick.attempts >= KICK_ATTEMPTS:
                     self.on_log(f"Could not remove {kick.name}")
                     del self._kicks[key]
@@ -948,8 +956,10 @@ class Engine:
         sides = [t for t, members in game.teams.items()
                  if won & {m.casefold() for m in members}]
         if len(sides) == 1 and game.status == "pending":
-            self.store.suggest(game_id, sides[0])
-            self._apply_suggestion(game_id)
+            plausible, proven = self.store.report(game_id, sides[0])
+            self.store.suggest(game_id, sides[0] if plausible else None)
+            if fresh and proven:
+                self._apply_suggestion(game_id)
         elif game.status == "pending" and game.suggested is None:
             learned = self.store.learned_winner(game_id)
             if learned:  # only a likely winner, so never applied without asking
@@ -959,9 +969,12 @@ class Engine:
         self.on_games()
 
     def _apply_suggestion(self, game_id: int | None = None) -> None:
-        game = self.store.game(game_id or self._game_id)
-        if (self.config.settings.auto_apply_results and game.status == "pending"
-                and game.suggested is not None):
+        gid = game_id if game_id is not None else self._game_id
+        if gid is None:
+            return
+        game = self.store.game(gid)
+        if (game is not None and self.config.settings.auto_apply_results
+                and game.status == "pending" and game.suggested is not None):
             self.on_log(f"Result recorded: {game.labels.get(game.suggested)} won")
             self.set_winner(game.id, game.suggested)
 
@@ -1006,7 +1019,7 @@ class Engine:
             self._next_announcement = now + max(1, p.announcement_minutes) * 60
             if len(self.lobby.humans) > 1:
                 self.say(self._fill(p.announcement))
-        self._send_kicks()
+        self._send_kicks(fresh=False)
         self._balance_step()
         self._tick_relist(now)
         if self.phase is Phase.LOBBY:

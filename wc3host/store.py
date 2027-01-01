@@ -67,7 +67,7 @@ class Game:
 
 class Store:
     def __init__(self, path: Path | str):
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, timeout=10.0)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(games)")}
@@ -108,19 +108,26 @@ class Store:
         return self.db.execute("SELECT * FROM bans WHERE key IN (?,?)",
                                (key, key.split("#", 1)[0])).fetchone()
 
+    def exact_ban(self, name: str) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM bans WHERE key=?", (name.strip().casefold(),)).fetchone()
+
     def import_bans(self, text: str) -> int:
         """One player per line: 'Name#1234 optional reason'. '//' starts a comment."""
-        count = 0
+        rows = []
+        now = time.time()
         for line in text.splitlines():
             line = line.strip().lstrip("\ufeff")
             if not line or line.startswith("//"):
                 continue
             name, _, reason = line.replace("\t", " ").partition(" ")
-            if "#" not in name:
+            name = name.strip()
+            if "#" not in name or not name:
                 continue  # free text; a bare word would ban everybody of that name
-            self.ban(name, reason, "import")
-            count += 1
-        return count
+            rows.append((name.casefold(), name, reason.strip(), "import", now))
+        if rows:
+            with self.db:
+                self.db.executemany("INSERT OR REPLACE INTO bans VALUES(?,?,?,?,?)", rows)
+        return len(rows)
 
     # Admins --------------------------------------------------------------
     def add_admin(self, name: str) -> None:
@@ -177,7 +184,7 @@ class Store:
                               (name.casefold(), group)).fetchone()
         if row:
             return Rating(*row)
-        base, mode, _ = group.partition(MODE)
+        base, mode, _ = group.rpartition(MODE)
         # New in this mode: begin with the rating for the map as a whole.
         return Rating(name, self.rating(name, base).elo) if mode else Rating(name)
 
@@ -188,8 +195,8 @@ class Store:
     def _change(self, name, group, elo, games=0, wins=0, losses=0) -> None:
         self.db.execute(
             "INSERT INTO ratings VALUES(?,?,?,?,?,?,?) ON CONFLICT(key,grp) DO UPDATE SET "
-            "name=excluded.name, elo=excluded.elo, games=games+excluded.games, "
-            "wins=wins+excluded.wins, losses=losses+excluded.losses",
+            "name=excluded.name, elo=excluded.elo, games=MAX(0,games+excluded.games), "
+            "wins=MAX(0,wins+excluded.wins), losses=MAX(0,losses+excluded.losses)",
             (name.casefold(), group, name, elo, games, wins, losses))
 
     def groups(self) -> list[str]:
@@ -266,14 +273,19 @@ class Store:
     def set_details(self, game_id: int, mode: str, stats: dict, group: str) -> None:
         """Statistics from the replay. A result already rated moves along to the group."""
         game = self.game(game_id)
+        if game is None:
+            return
         with self.db:
+            if group == game.group:
+                self.db.execute("UPDATE games SET mode=?, stats=? WHERE id=?",
+                                (mode, json.dumps(stats), game_id))
+                return
             self._undo(game)
             self.db.execute("UPDATE games SET mode=?, stats=?, grp=?, deltas='{}' WHERE id=?",
                             (mode, json.dumps(stats), group, game_id))
             if game.status == "rated":
-                self.db.execute("UPDATE games SET status='pending' WHERE id=?", (game_id,))
-        if game.status == "rated":
-            self.rate(game_id, game.winner, count=bool(game.deltas))
+                moved = self.game(game_id)
+                self._rate_tx(moved, game.winner, count=bool(game.deltas))
 
     def report(self, game_id: int, winner: int) -> tuple[bool, bool]:
         """Keep the winner the game reports. Returns (worth suggesting, proven).
@@ -311,8 +323,11 @@ class Store:
         game = self.game(game_id)
         if game is None or not game.stats or len(game.teams) != 2:
             return None
-        known = [g for g in self.games(1000) if g.status == "rated" and g.base == game.base
-                 and g.stats and len(g.teams) == 2 and g.id != game_id]
+        rows = self.db.execute(
+            "SELECT * FROM games WHERE status='rated' AND coalesce(base,grp)=? "
+            "AND stats IS NOT NULL AND id<>? ORDER BY id DESC LIMIT 1000",
+            (game.base, game_id)).fetchall()
+        known = [g for g in (self._game(r) for r in rows) if g.stats and len(g.teams) == 2]
         marks = [(self._markers(g), g.winner) for g in known]
         found: dict[int, str] = {}
         for key, team in self._markers(game).items():
@@ -322,6 +337,27 @@ class Store:
                 other = next(t for t in game.teams if t != team)
                 found.setdefault(team if agree.pop() else other, key)
         return next(iter(found.items())) if len(found) == 1 else None
+
+    def _rate_tx(self, game: Game, winner: int, count: bool = True) -> dict[str, float]:
+        """Apply a result inside an active transaction (caller already undid if needed)."""
+        if not count:
+            self.db.execute("UPDATE games SET status='rated',winner=?,deltas='{}' WHERE id=?",
+                            (winner, game.id))
+            return {}
+        members = [p for team in game.teams.values() for p in team]
+        current = {p: self.rating(p, game.group) for p in members}
+        change = ratings.deltas(game.teams, winner, {p: r.elo for p, r in current.items()},
+                                {p: r.games for p, r in current.items()})
+        if not change:
+            self.db.execute("UPDATE games SET status='pending',winner=NULL,deltas='{}' "
+                            "WHERE id=?", (game.id,))
+            return {}
+        for name, delta in change.items():
+            won = name in game.teams[winner]
+            self._change(name, game.group, current[name].elo + delta, 1, int(won), int(not won))
+        self.db.execute("UPDATE games SET status='rated',winner=?,deltas=? WHERE id=?",
+                        (winner, json.dumps(change), game.id))
+        return change
 
     def rate(self, game_id: int, winner: int, count: bool = True) -> dict[str, float]:
         """Apply a result. A game already rated is undone first, so it never counts twice.
@@ -333,24 +369,7 @@ class Store:
             return {}
         with self.db:
             self._undo(game)
-            if not count:
-                self.db.execute("UPDATE games SET status='rated',winner=?,deltas='{}' WHERE id=?",
-                                (winner, game_id))
-                return {}
-            members = [p for team in game.teams.values() for p in team]
-            current = {p: self.rating(p, game.group) for p in members}
-            change = ratings.deltas(game.teams, winner, {p: r.elo for p, r in current.items()},
-                                    {p: r.games for p, r in current.items()})
-            if not change:
-                self.db.execute("UPDATE games SET status='pending',winner=NULL,deltas='{}' "
-                                "WHERE id=?", (game_id,))
-                return {}
-            for name, delta in change.items():
-                won = name in game.teams[winner]
-                self._change(name, game.group, current[name].elo + delta, 1, int(won), int(not won))
-            self.db.execute("UPDATE games SET status='rated',winner=?,deltas=? WHERE id=?",
-                            (winner, json.dumps(change), game_id))
-        return change
+            return self._rate_tx(game, winner, count=count)
 
     def ignore(self, game_id: int) -> None:
         game = self.game(game_id)

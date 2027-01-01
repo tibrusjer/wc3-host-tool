@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections import deque
 from pathlib import Path
+from time import monotonic
 
 from PySide6.QtCore import QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
@@ -13,6 +15,7 @@ from .widgets import Table, button, hint
 
 OTHER_SITES = {"Hive Workshop": "https://www.hiveworkshop.com/repositories/maps.564/",
                "W3Reforged": "https://maps.w3reforged.com/maps"}
+WATCH_LIMIT_SECONDS = 15 * 60
 
 
 class BrowsePage(QWidget):
@@ -27,8 +30,10 @@ class BrowsePage(QWidget):
         self._maps: list[Found] = []
         self._owned: set[str] = set()
         self._page = 1
+        self._queue: deque[Path] = deque()
         self._ready: Path | None = None  # downloaded, waiting to be added
         self._new: str | None = None  # just added
+        self._watch_until = 0.0
         self.open = lambda url: QDesktopServices.openUrl(QUrl(url))
         self.search = Search(self)
         self.search.found.connect(self._show)
@@ -141,14 +146,26 @@ class BrowsePage(QWidget):
 
     def _visit(self, url: str) -> None:
         self.watcher.start()  # first, so that a quick download is not missed
+        self._watch_until = monotonic() + WATCH_LIMIT_SECONDS
         self.timer.start()
         self.open(url)
 
     def _look(self) -> None:
-        for path in self.watcher.look():
-            self._ready, self._new = path, None
-            self._news(f"{path.name} is downloaded.")
+        found = self.watcher.look()
+        if found:
+            self._watch_until = monotonic() + WATCH_LIMIT_SECONDS
+        for path in found:
+            self._queue.append(path)
             self.noticed.emit(f"{path.name} is downloaded. Add it under Find maps")
+        if self._ready is None and self._queue:
+            self._next_ready()
+        if not found and self._watch_until and monotonic() >= self._watch_until:
+            self.timer.stop()
+
+    def _next_ready(self) -> None:
+        if self._queue:
+            self._ready, self._new = self._queue.popleft(), None
+            self._news(f"{self._ready.name} is downloaded.")
 
     def _news(self, text: str) -> None:
         self.news_text.setText(text)
@@ -158,6 +175,8 @@ class BrowsePage(QWidget):
 
     def _add(self) -> None:
         path, self._ready = self._ready, None
+        if path is None:
+            return
         folder = self.config.settings.maps_dir
         if not folder or not Path(folder).is_dir():
             self._ready = path
@@ -174,6 +193,8 @@ class BrowsePage(QWidget):
             self._news(f"{new[0].name} is in your maps folder." if self._new else
                        f"{len(new)} maps from {path.name} are in your maps folder.")
             self.added.emit(str(new[0]))
+        if self._queue and self._new is None:
+            self._next_ready()
 
     def _host(self) -> None:
         path = self._new
@@ -182,4 +203,7 @@ class BrowsePage(QWidget):
 
     def _dismiss(self) -> None:
         self._ready = self._new = None
-        self.news.hide()
+        if self._queue:
+            self._next_ready()
+        else:
+            self.news.hide()

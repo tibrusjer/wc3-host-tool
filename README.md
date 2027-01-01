@@ -108,7 +108,7 @@ same time. Their page is set aside unchanged and comes back with **Remove link**
 
 ## Run from source
 
-You need Windows and Python 3.14. Older versions have not been tried.
+You need Windows and Python 3.11 or newer (tested on 3.14).
 
 ```
 git clone https://github.com/tibrusjer/wc3-host-tool
@@ -122,7 +122,7 @@ python -m venv .venv
 |---|---|
 | Try it with a simulated game | `.venv\Scripts\python main.py --demo` |
 | Run the tests | `.venv\Scripts\python -m pytest` |
-| Build the .exe | `.venv\Scripts\pyinstaller --onefile --windowed --name WC3HostTool --icon assets/icon.ico main.py` |
+| Build the .exe | `.venv\Scripts\pyinstaller --noconfirm WC3HostTool.spec` |
 
 ## Credits and licence
 

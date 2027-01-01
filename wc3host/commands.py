@@ -50,7 +50,7 @@ def execute(engine: "Engine", sender: Slot, text: str) -> str | None:
 
 def _pick(engine: "Engine", query: str) -> tuple[str | None, str]:
     """A lobby player from a typed name or slot number: (name, problem)."""
-    if query.isdigit():
+    if query.isdecimal():
         slot = next((s for s in engine.lobby.humans if s.index + 1 == int(query)), None)
         if slot:
             return slot.name, ""
@@ -176,7 +176,10 @@ def _remove(engine, sender, args, ban):
         return "Name a player."
     name, problem = _pick(engine, query)
     if name is None:
-        if ban and "#" in query:  # not here, but the full BattleTag is unambiguous
+        tag_name, sep, tag_num = query.partition("#")
+        if ban and tag_name and sep and tag_num.isdecimal():  # not here, full BattleTag is unambiguous
+            if engine.self_name and query.casefold() == engine.self_name.casefold():
+                return "The host cannot be removed."
             if level_of(engine, sender) < HOST and engine.store.is_admin(query):
                 return "Only the host can remove an admin."
             engine.ban(query, reason, sender.name)

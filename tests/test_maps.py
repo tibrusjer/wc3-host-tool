@@ -1,60 +1,14 @@
 """Map files, versions, settings per map, game modes and statistics."""
 import os
-import struct
 
 import pytest
 
-from test_engine import ME, rig  # noqa: F401
-from test_extras import INIT, w3g
-from test_ui import window  # noqa: F401
-from wc3host import mapinfo, maps, mpq, online, replay
+from conftest import INIT, ME, STATS, TEAMS, w3g, w3i, w3x
+from wc3host import mapinfo, maps, online, replay
 from wc3host.config import Config, Profile
 from wc3host.protocol import Lobby
 from wc3host.store import Store
 from wc3host.ui.details import GameDialog, stat_table
-
-
-def encrypt(data, key):
-    b, out = 0xEEEEEEEE, []
-    for plain in struct.unpack(f"<{len(data) // 4}I", data):
-        b = (b + mpq._CRYPT[0x400 + (key & 0xFF)]) & 0xFFFFFFFF
-        out.append(plain ^ (key + b) & 0xFFFFFFFF)
-        key = (((~key << 21) + 0x11111111) | (key >> 11)) & 0xFFFFFFFF
-        b = (plain + b + (b << 5) + 3) & 0xFFFFFFFF
-    return struct.pack(f"<{len(out)}I", *out)
-
-
-def w3x(files, title="Header", players=4):
-    """A map: the 512-byte header, then an archive with uncompressed files."""
-    body, blocks, hashes = b"", b"", [b"\xff" * 16] * 8
-    for i, (name, data) in enumerate(files.items()):
-        blocks += struct.pack("<4I", 32 + len(body), len(data), len(data), 0x80000000)
-        body += data
-        at = mpq._hash(name, 0) % 8
-        while hashes[at] != b"\xff" * 16:
-            at = (at + 1) % 8
-        hashes[at] = struct.pack("<4I", mpq._hash(name, 1), mpq._hash(name, 2), 0, i)
-    table = encrypt(b"".join(hashes), mpq._hash("(hash table)", 3))
-    tail = encrypt(blocks, mpq._hash("(block table)", 3))
-    end = 32 + len(body)
-    head = b"MPQ\x1a" + struct.pack("<IIHHIIII", 32, end + len(table) + len(tail), 0, 3, end,
-                                   end + len(table), 8, len(files))
-    front = b"HM3W\0\0\0\0" + title.encode() + b"\0" + struct.pack("<II", 0, players)
-    return front.ljust(512, b"\0") + head + body + table + tail
-
-
-def w3i(version, teams=(("TRIGSTR_007", 0b0101), ("East", 0b1010))):
-    data = struct.pack("<3I", version, 1, 1) + (bytes(16) if version >= 28 else b"")
-    data += b"TRIGSTR_001\0Some|cffff0000one|r\0\0\0" + bytes(56) + struct.pack("<I", 0x40) + b"Z"
-    data += b"\xff" * 4 + b"Loading.mdx\0\0\0\0" + bytes(70)
-    data += struct.pack("<I", 4)
-    for n in range(4):
-        data += struct.pack("<4I", n, 1, 1, 0) + b"P\0" + (bytes(4) if version >= 39 else b"")
-        data += struct.pack("<2f", 100.0 * n, -64) + bytes(16 if version >= 31 else 8)
-    data += struct.pack("<I", len(teams))
-    for name, members in teams:
-        data += struct.pack("<2I", 3, members) + name.encode() + b"\0"
-    return data + bytes(20)
 
 
 STRINGS = b"\xef\xbb\xbfSTRING 1\r\n{\r\nMy Map 2.0\r\n}\r\n\r\nSTRING 7\r\n// note\r\n{\r\nWest\r\n}\r\n"
@@ -128,12 +82,6 @@ def test_each_map_keeps_its_settings(tmp_path):
     assert p.lobby_name == "TD night"
 
 
-STATS = [*INIT, r'VarP 0 Game\ Mode\ Round\ 1 = "Mixed"', r'VarP 1 Game\ Mode\ Round\ 1 = "Mixed"',
-         r'VarP 0 Hero\ 1 = "Far\ Seer"', r"VarP 0 Hero\ 1\ Level = 2", r"VarP 0 Hero\ 1\ Level = 5",
-         r'VarP 0 Hero\ 2 = "Lich"', "VarP 0 Gold += 2", "VarP 0 Gold += 3", "VarP 0 Gold -= 1",
-         r"VarP 0 Card\ 1 = 1747988528", r"VarP 0 U1747988550\ C += 1", "VarP 0 bad = x"]
-
-
 def test_statistics_and_mode():
     r = replay.parse(w3g(messages=STATS))
     assert r.mode == "Mixed"
@@ -142,9 +90,6 @@ def test_statistics_and_mode():
     columns, cells = stat_table(r.stats)
     assert columns == ["Hero", "Gold"] and cells["A#1"] == ["Far Seer 5, Lich", "4"]
     assert replay.parse(w3g(messages=[*INIT, 'VarP 0 Mode = "A"', 'VarP 1 Mode = "B"'])).mode == ""
-
-
-TEAMS = {0: ["A#1", "B#1"], 1: ["C#1", "D#1"]}
 
 
 def test_modes_have_their_own_ratings(rig):

@@ -6,6 +6,8 @@ import json
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
+from . import __version__
+
 URL = "https://api.wc3stats.com/gamelist"
 MAX_SIZE = 5_000_000
 
@@ -36,7 +38,9 @@ class OpenLobbies(QObject):
             return
         self._busy = True
         request = QNetworkRequest(QUrl(URL))
-        request.setRawHeader(b"User-Agent", b"WC3HostTool")
+        request.setRawHeader(b"User-Agent", f"WC3HostTool/{__version__}".encode())
+        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                             QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy)
         request.setTransferTimeout(20_000)
         reply = self._network.get(request)
         reply.downloadProgress.connect(lambda got, _all: got > MAX_SIZE and reply.abort())

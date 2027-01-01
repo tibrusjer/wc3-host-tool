@@ -64,11 +64,47 @@ class Settings:
     check_app: bool = True
     favourites: list[str] = field(default_factory=list)  # map paths
     active_profile: str = "Default"
+    window_width: int = 1180
+    window_height: int = 760
 
 
 def data_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home())
     return Path(base, "WC3HostTool")
+
+
+def _clamp(value: int, low: int, high: int) -> int:
+    return max(low, min(high, value))
+
+
+def _sanitize_profile(p: Profile) -> Profile:
+    p.counter = _clamp(p.counter, 1, 999999)
+    p.start_players = _clamp(p.start_players, 1, 24)
+    p.start_delay = _clamp(p.start_delay, 0, 300)
+    p.rehost_delay = _clamp(p.rehost_delay, 0, 600)
+    p.relist_minutes = _clamp(p.relist_minutes, 0, 60)
+    p.min_elo = _clamp(p.min_elo, 0, 10000)
+    p.min_games = _clamp(p.min_games, 0, 10000)
+    p.announcement_minutes = _clamp(p.announcement_minutes, 1, 60)
+    if p.speed not in (0, 1, 2):
+        p.speed = 2
+    if p.observers not in (0, 1, 2, 3):
+        p.observers = 0
+    if p.visibility not in (0, 1, 2, 3):
+        p.visibility = 0
+    if p.host_seat not in ("play", "observe"):
+        p.host_seat = "play"
+    if p.start_mode not in ("manual", "players", "full"):
+        p.start_mode = "full"
+    return p
+
+
+def _sanitize_settings(s: Settings) -> Settings:
+    s.min_game_minutes = _clamp(s.min_game_minutes, 0, 120)
+    s.command_prefix = s.command_prefix.strip()[:2]
+    s.window_width = _clamp(s.window_width, 640, 4096)
+    s.window_height = _clamp(s.window_height, 480, 2160)
+    return s
 
 
 def _load(cls, raw):
@@ -78,7 +114,13 @@ def _load(cls, raw):
         for f in fields(cls):
             value = raw.get(f.name)
             if type(value) is type(getattr(obj, f.name)):
+                if isinstance(value, list):
+                    value = [x for x in value if isinstance(x, str)]
                 setattr(obj, f.name, value)
+    if isinstance(obj, Profile):
+        return _sanitize_profile(obj)
+    if isinstance(obj, Settings):
+        return _sanitize_settings(obj)
     return obj
 
 
@@ -141,8 +183,11 @@ class Config:
                "profiles": {k: asdict(v) for k, v in self.profiles.items()},
                "remembered": {k: asdict(v) for k, v in self.remembered.items()}}
         temp = self.path.with_suffix(".tmp")
-        temp.write_text(json.dumps(raw, indent=2, ensure_ascii=False), "utf-8")
-        temp.replace(self.path)
+        try:
+            temp.write_text(json.dumps(raw, indent=2, ensure_ascii=False), "utf-8")
+            temp.replace(self.path)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 NUMBER = " #{n}"  # at the end of a game name

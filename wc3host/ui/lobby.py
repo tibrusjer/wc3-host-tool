@@ -102,10 +102,15 @@ class LobbyPage(QWidget):
         managing = e.managing
         self.start.setEnabled(managing and bool(lobby.players))
         self.balance.setEnabled(managing and len(lobby.players) > 1)
-        self.cancel.setEnabled(bool(e.auto_start or e.auto_balance) or e.phase is Phase.STARTING)
+        self.cancel.setEnabled(bool(lobby and lobby.is_host) and (
+            bool(e.auto_start or e.auto_balance) or e.phase is Phase.STARTING))
         self.close_lobby.setEnabled(bool(lobby and lobby.is_host) and
                                     e.phase in (Phase.LOBBY, Phase.STARTING))
         self.input.setEnabled(e.phase in (Phase.LOBBY, Phase.STARTING))
+        prefix = e.config.settings.command_prefix
+        tip = f"Chat, or a command such as {prefix}help" if prefix else "Chat"
+        if self.input.placeholderText() != tip:
+            self.input.setPlaceholderText(tip)
         if lobby is self._shown and not force:
             return
         self._shown = lobby
@@ -193,7 +198,8 @@ class LobbyPage(QWidget):
             move = menu.addMenu("Move to")
             for team in sorted({s.team for s in e.lobby.slots
                                 if s.status == SLOT_OPEN and s.team != slot.team}):
-                move.addAction(e.lobby.team_label(team), lambda t=team: self._move(index, t))
+                move.addAction(e.lobby.team_label(team),
+                               lambda n=name, t=team: self._move_player(n, t))
             move.setEnabled(not move.isEmpty() and not slot.team_locked)
         else:
             menu.addAction("Open slot", lambda: e.slot_command("OpenSlot", index))
@@ -207,6 +213,12 @@ class LobbyPage(QWidget):
 
     def _move(self, index: int, team: int) -> None:
         self.engine.slot_command("SetTeam", index, team=team)
+
+    def _move_player(self, name: str, team: int) -> None:
+        lobby = self.engine.lobby
+        slot = lobby.by_name(name) if lobby else None
+        if slot is not None:
+            self.engine.slot_command("SetTeam", slot.index, team=team)
 
     def _set_rating(self, name: str) -> None:
         group = self.engine.group

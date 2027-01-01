@@ -1,74 +1,8 @@
-import json
-
 import pytest
 
-from wc3host.config import Config
-from wc3host.engine import Engine, Phase
+from conftest import ME
+from wc3host.engine import Phase
 from wc3host.protocol import OBSERVER_TEAM
-from wc3host.store import Store
-
-ME = "Host#1"
-
-
-class Rig:
-    def __init__(self, tmp_path, **profile):
-        self.now = 100.0
-        self.out = []
-        self.config = Config(tmp_path)
-        self.map = tmp_path / "Test_TD_1.0.w3x"
-        self.map.write_bytes(b"")
-        self.config.settings.ratings = True
-        p = self.config.profile
-        p.maps, p.welcome, p.lobby_name = [str(self.map)], "", "TD #{n}"
-        p.rehost = True
-        for key, value in profile.items():
-            setattr(p, key, value)
-        self.store = Store(":memory:")
-        self.engine = Engine(self.config, self.store,
-                             lambda m, d: self.out.append((m, d)), lambda: self.now)
-        self.log = []
-        self.engine.on_log = self.log.append
-        self.slots = [None] * 4
-
-    def event(self, kind, **payload):
-        self.engine.handle({"messageType": kind, "payload": payload})
-
-    def screen(self, name):
-        self.event("SetGlueScreen", screen=name)
-
-    def roster(self, *names, host=True, name="TD #1"):
-        self.slots = list(names)
-        self.event("GameLobbySetup", isHost=host, lobbyName=name,
-                   mapData={"mapPath": str(self.map)}, players=[
-            {"slot": i, "slotStatus": 2 if n else 0, "slotType": 0, "team": i // 2,
-             "name": n or "", "id": i, "isSelf": n == ME} for i, n in enumerate(names)])
-
-    def wait(self, seconds):
-        for _ in range(int(seconds * 4)):
-            self.now += 0.25
-            self.engine.tick()
-
-    def sent(self, name):
-        return [d for m, d in self.out if m == name]
-
-    def chat(self, sender, text):
-        self.event("ChatMessage", message={"source": "gameChat", "sender": sender, "content": text})
-
-    def said(self):
-        return [d["content"] for d in self.sent("SendGameChatMessage")]
-
-    def open(self, *names):
-        self.engine.connected()
-        assert self.engine.start_hosting() is None
-        self.wait(0.5)
-        self.event("GameList", games=[{"region": "eu"}])
-        self.event("MultiplayerGameCreateResult", details={"success": True})
-        self.roster(*(names or (ME, None, None, None)))
-
-
-@pytest.fixture
-def rig(tmp_path):
-    return lambda **profile: Rig(tmp_path, **profile)
 
 
 def test_full_cycle_rehosts_with_next_number(rig):

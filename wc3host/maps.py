@@ -6,9 +6,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .system import CLOUD_ONLY
+
 EXTENSIONS = {".w3x", ".w3m"}
 # OneDrive placeholders: opening one would download it.
-_CLOUD_ONLY = 0x00400000 | 0x00001000
+_CLOUD_ONLY = CLOUD_ONLY
 
 
 @dataclass(frozen=True)
@@ -46,7 +48,10 @@ def version(title: str) -> tuple[tuple[int, ...], str]:
     if not found:
         return (), ""
     numbers, letter = found[-1]
-    return tuple(int(n) for n in re.split("[.,]", numbers)), letter.casefold()
+    parts = [int(n) for n in re.split("[.,]", numbers)]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts), letter.casefold()
 
 
 def newest(title: str, others: list[str]) -> str | None:
@@ -65,6 +70,7 @@ def rating_group(title: str) -> str:
     """
     text = re.sub(r"\.w3[xm]$", "", title, flags=re.I)
     text = re.sub(r"~\d+$", "", text)
+    text = re.sub(r"\s*\(\d+\)$", "", text)
     text = re.sub(r"^[\s.]*\(\d+\)", "", text)
     text = re.sub(r"[_\s]+", " ", text)
     text = re.sub(r"v\d+(?:\.\d+)+[a-z]{0,2}\b", " ", text, flags=re.I)  # also "Mapv1.69"

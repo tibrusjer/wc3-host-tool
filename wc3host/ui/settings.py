@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFormLayout, QGroupBox, Q
 
 from .. import __version__, backup, discord, report, system, webui
 from ..config import Config
-from .widgets import button, hint
+from .widgets import button, hint, no_wheel
 
 
 class SettingsPage(QWidget):
@@ -70,6 +70,7 @@ class SettingsPage(QWidget):
         form = QFormLayout(results)
         minutes = QSpinBox(minimum=0, maximum=120, suffix=" min", value=s.min_game_minutes)
         minutes.setMaximumWidth(110)
+        no_wheel(minutes)
         minutes.valueChanged.connect(lambda v: self._set("min_game_minutes", v))
         form.addRow("Do not count games shorter than", minutes)
         ratings = self._check("ratings", "Rate players (Elo) and balance teams by rating")
@@ -213,6 +214,9 @@ class SettingsPage(QWidget):
             else "Posts when a public lobby opens and when one slot is left: lobby name, map and "
                  "player count, no player names. Empty: nothing is sent.")
 
+    def discord_test_result(self, _ok: bool, message: str) -> None:
+        self.discord_state.setText(message)
+
     def linked(self) -> bool:
         folder = self.config.settings.install_dir
         return bool(folder) and webui.is_installed(folder) and system.local_files_allowed()
@@ -233,10 +237,17 @@ class SettingsPage(QWidget):
             folder = self.config.settings.install_dir
             if not folder:
                 return
+        installed = False
         try:
             webui.install(folder)
+            installed = True
             system.allow_local_files()
         except (OSError, ValueError) as error:
+            if installed:
+                try:
+                    webui.uninstall(folder)
+                except OSError:
+                    pass
             QMessageBox.warning(self, "Install link", f"The link was not installed.\n\n{error}")
         else:
             QMessageBox.information(self, "Install link",

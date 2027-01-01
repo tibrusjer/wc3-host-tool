@@ -2,9 +2,10 @@
 import time
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QUrl
+from PySide6.QtCore import QUrl
 from PySide6.QtNetwork import QNetworkRequest
 from PySide6.QtWebSockets import QWebSocket
+from PySide6.QtWidgets import QApplication
 
 from wc3host.bridge import Bridge
 from wc3host.config import Config
@@ -15,7 +16,7 @@ from wc3host.store import Store
 
 @pytest.fixture(scope="module")
 def app():
-    return QCoreApplication.instance() or QCoreApplication([])
+    return QApplication.instance() or QApplication([])
 
 
 def until(app, condition, seconds=8):

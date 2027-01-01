@@ -1,6 +1,6 @@
 import pytest
 
-from test_engine import ME, rig  # noqa: F401
+from conftest import ME
 from wc3host.engine import Phase
 
 

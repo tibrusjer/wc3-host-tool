@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 import tempfile
+import traceback
 from pathlib import Path
+from time import strftime
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -25,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="try the tool against a simulated game, with separate data")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
+    system.set_app_id("WC3HostTool")
     app = QApplication(sys.argv[:1])
     app.setStyle("Fusion")
     app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
@@ -51,7 +55,15 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
     settings.maps_dir = settings.maps_dir or str(system.find_maps() or "")
     config.save()
 
-    store = Store(folder / "host.sqlite3")
+    try:
+        store = Store(folder / "host.sqlite3")
+    except sqlite3.Error as error:
+        bridge.close()
+        QMessageBox.critical(
+            None, "WC3 Host Tool",
+            f"The database in {folder} could not be opened.\n\n{error}\n\n"
+            "You can restore a backup, or move host.sqlite3 aside and start again.")
+        return 1
     store.close_unfinished()
     trace = Trace(folder / "game.log")
 
@@ -60,6 +72,29 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
         bridge.send(message, payload)
     engine = Engine(config, store, send)
     window = MainWindow(config, engine, demo)
+    previous_hook = sys.excepthook
+    handling_crash = False
+
+    def excepthook(kind, value, tb) -> None:
+        nonlocal handling_crash
+        text = "".join(traceback.format_exception(kind, value, tb))
+        try:
+            with open(folder / "crash.log", "a", encoding="utf-8") as log:
+                log.write(f"=== {strftime('%Y-%m-%d %H:%M:%S')} ===\n{text}\n")
+        except OSError:
+            pass
+        if not handling_crash:
+            handling_crash = True
+            try:
+                QMessageBox.critical(
+                    window, "WC3 Host Tool",
+                    f"An unexpected error occurred:\n\n{value}\n\n"
+                    f"Details were saved to {folder / 'crash.log'}.")
+            finally:
+                handling_crash = False
+        previous_hook(kind, value, tb)
+
+    sys.excepthook = excepthook
     bridge.connected.connect(lambda: trace.note("connected"))
     bridge.disconnected.connect(lambda: trace.note("disconnected"))
     bridge.message.connect(trace.received)
@@ -73,10 +108,13 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
     window.show()
     if restored:
         QMessageBox.information(window, "Restore a backup", restored)
-    code = app.exec()
-    bridge.close()
-    store.close()
-    trace.close()
+    try:
+        code = app.exec()
+    finally:
+        sys.excepthook = previous_hook
+        bridge.close()
+        store.close()
+        trace.close()
     return code
 
 

@@ -12,6 +12,8 @@ from html import unescape
 from PySide6.QtCore import QObject, QUrl, QUrlQuery, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
+from . import __version__
+
 SITE = "https://www.epicwar.com/maps/"
 ORDERS = {"Newest": "time", "Most downloaded": "downloads", "Best rated": "rating"}
 MAX_SIZE = 5_000_000
@@ -83,7 +85,9 @@ class Search(QObject):
         if old is not None:
             old.abort()
         request = QNetworkRequest(address(words, order, page))
-        request.setRawHeader(b"User-Agent", b"WC3HostTool")
+        request.setRawHeader(b"User-Agent", f"WC3HostTool/{__version__}".encode())
+        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                             QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy)
         request.setTransferTimeout(20_000)
         reply = self._reply = self._network.get(request)
         reply.downloadProgress.connect(lambda got, _all: got > MAX_SIZE and reply.abort())

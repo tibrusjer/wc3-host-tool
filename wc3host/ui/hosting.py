@@ -4,7 +4,7 @@ from dataclasses import replace
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import QRect, Qt, QThread, Signal
+from PySide6.QtCore import QRect, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
 
 from .. import mapinfo, maps, protocol
 from ..config import Config, Profile, expand_lobby_name, numbered
-from .widgets import button, hint
+from .widgets import button, hint, no_wheel
 
 
 STAR = Qt.ItemDataRole.UserRole + 1
@@ -89,6 +89,9 @@ class HostingPage(QWidget):
         self.config = config
         self._loading = False
         self._scanner: Scanner | None = None
+        self._rescan = False
+        self._save_timer = QTimer(self, singleShot=True, interval=300)
+        self._save_timer.timeout.connect(self.flush_save)
         self._files: list[maps.MapFile] = []
         self._online: list[str] = []
         self._told: set[str] = set()
@@ -134,6 +137,7 @@ class HostingPage(QWidget):
         self.found.itemDoubleClicked.connect(
             lambda item: self._set_maps([item.data(Qt.ItemDataRole.UserRole)]))
         self.current = QLabel()
+        self.current.setTextFormat(Qt.TextFormat.PlainText)
         self.current.setWordWrap(True)
         self.count = hint("")
         row = QHBoxLayout()
@@ -170,26 +174,47 @@ class HostingPage(QWidget):
     def scan(self) -> None:
         folder = self.config.settings.maps_dir
         if not folder or not Path(folder).is_dir():
+            self._rescan = False
+            if self._files:
+                self._files = []
+                self._filter()
             self.count.setText("Set your Warcraft III maps folder in Settings.")
             return
         if self._scanner and self._scanner.isRunning():
+            self._rescan = True
             return
+        self._rescan = False
         self.count.setText("Looking for maps…")
-        self._scanner = Scanner(folder, self)
-        self._scanner.done.connect(self._scanned)
-        self._scanner.start()
+        scanner = Scanner(folder, self)
+        self._scanner = scanner
+        scanner.done.connect(self._scanned)
+        scanner.finished.connect(scanner.deleteLater)
+        scanner.start()
 
     def finish(self) -> None:
-        if self._scanner:
-            self._scanner.wait()
+        self._rescan = False
+        if self._scanner is not None:
+            try:
+                self._scanner.wait()
+            except RuntimeError:
+                pass
+            self._scanner = None
+
+    def flush_save(self) -> None:
+        if self._save_timer.isActive():
+            self._save_timer.stop()
+            self.config.save()
 
     def _scanned(self, files: list) -> None:
+        self._scanner = None
         if files != self._files:
             self._files = files
             self._filter()
         self.count.setText(f"{len(files)} maps")
         self._show_update()
         self.scanned.emit()
+        if self._rescan:
+            self.scan()
 
     # Newer versions
     def _check_updates(self) -> None:
@@ -267,10 +292,17 @@ class HostingPage(QWidget):
 
     def _filter(self) -> None:
         words = self.search.text().casefold().split()
-        base, chosen = self.config.settings.maps_dir, self.config.profile.maps
+        base, chosen = Path(self.config.settings.maps_dir) if self.config.settings.maps_dir else None, self.config.profile.maps
         known = {str(f.path) for f in self._files}
-        shown = [f for f in self._files
-                 if all(w in str(f.path)[len(base):].casefold() for w in words)]
+
+        def rel(path: Path) -> str:
+            if base is not None:
+                try:
+                    return str(path.relative_to(base)).casefold()
+                except ValueError:
+                    pass
+            return path.name.casefold()
+        shown = [f for f in self._files if all(w in rel(f.path) for w in words)]
         stars = set(self.config.settings.favourites)
         only = self.only_stars.isChecked()
         if only:
@@ -323,7 +355,7 @@ class HostingPage(QWidget):
     def _set_maps(self, paths: list[str]) -> None:
         self._choose(paths)
         self._filter()
-        self._store()
+        self._store(refresh_update=True)
 
     def _choose(self, paths: list[str]) -> None:
         players = mapinfo.cached(Path(paths[0])).players if paths else 0
@@ -375,7 +407,9 @@ class HostingPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         form = self._group(layout, "Lobby")
-        form.addRow("Password", self._text("password"))
+        pw = self._text("password")
+        pw.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        form.addRow("Password", pw)
         form.addRow("Countdown before start", self._number("start_delay", 5, 300, " s",
                                                             tip="Includes the 5 seconds the game counts down"))
         form.addRow("Wait before the next lobby", self._number("rehost_delay", 0, 600, " s"))
@@ -438,12 +472,13 @@ class HostingPage(QWidget):
 
     def _text(self, name):
         w = QLineEdit()
+        w.editingFinished.connect(self.flush_save)
         return self._bind(name, w, w.textEdited)
 
     def _number(self, name, low, high, suffix="", tip=""):
         w = QSpinBox(minimum=low, maximum=high, suffix=suffix, toolTip=tip)
         w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        w.wheelEvent = lambda event: event.ignore()  # scrolling the form must not edit values
+        no_wheel(w)
         return self._bind(name, w, w.valueChanged)
 
     def _check(self, name, label):
@@ -454,7 +489,7 @@ class HostingPage(QWidget):
         w = QComboBox()
         for label, value in options:
             w.addItem(label, value)
-        w.wheelEvent = lambda event: event.ignore()
+        no_wheel(w)
         return self._bind(name, w, w.currentIndexChanged)
 
     def _edited(self, name: str, w) -> None:
@@ -463,12 +498,23 @@ class HostingPage(QWidget):
         value = (w.text() if isinstance(w, QLineEdit) else w.value() if isinstance(w, QSpinBox)
                  else w.isChecked() if isinstance(w, QCheckBox) else w.currentData())
         setattr(self.config.profile, name, value)
-        self._store()
+        if isinstance(w, QLineEdit):
+            self._store(save_now=False, emit_changed=(name == "rating_group"))
+        else:
+            self._store()
 
-    def _store(self) -> None:
-        self.config.save()
+    def _store(self, save_now: bool = True, refresh_update: bool = False,
+               emit_changed: bool = True) -> None:
+        if save_now:
+            self._save_timer.stop()
+            self.config.save()
+        else:
+            self._save_timer.start()
         self._derived()
-        self.changed.emit()
+        if refresh_update:
+            self._show_update()
+        if emit_changed:
+            self.changed.emit()
 
     def _number_lobbies(self, on: bool) -> None:
         if self._loading:
@@ -499,7 +545,6 @@ class HostingPage(QWidget):
         self.about.setText(" · ".join(filter(None, parts)))
         self.about.setVisible(any(parts))
         self.start.setItemText(0, "When the lobby is full" + (f" ({people})" if people else ""))
-        self._show_update()
         self.preview.setText("Shown as: " + expand_lobby_name(p.lobby_name, p.counter, title))
         on = "{n}" in p.lobby_name  # also when typed by hand
         self.number.blockSignals(True)
@@ -518,6 +563,7 @@ class HostingPage(QWidget):
         self.show_ratings()
         self._filter()
         self._derived()
+        self._show_update()
 
     def _show_values(self) -> None:
         self._loading = True
@@ -545,6 +591,7 @@ class HostingPage(QWidget):
 
     # Profiles
     def _switch(self, name: str) -> None:
+        self.flush_save()
         self.config.settings.active_profile = name
         self.config.save()
         self.load()

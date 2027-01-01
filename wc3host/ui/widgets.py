@@ -29,8 +29,27 @@ def button(text: str, slot, primary: bool = False, tip: str = "") -> QPushButton
 def hint(text: str) -> QLabel:
     label = QLabel(text)
     label.setObjectName("hint")
+    label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     return label
+
+
+def no_wheel(widget) -> None:
+    """Scrolling a form must not accidentally change a field value."""
+    widget.wheelEvent = lambda event: event.ignore()
+
+
+SORT_ROLE = Qt.ItemDataRole.UserRole + 2
+
+
+class SortItem(QTableWidgetItem):
+    """Table item that sorts by an optional numeric/timestamp key in SORT_ROLE."""
+
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        mine, theirs = self.data(SORT_ROLE), other.data(SORT_ROLE)
+        if mine is not None and theirs is not None and type(mine) is type(theirs):
+            return mine < theirs
+        return self.text().casefold() < other.text().casefold()
 
 
 def notes_text(history) -> str:
@@ -74,10 +93,13 @@ class Table(QTableWidget):
         self.setItem(row, 0, item)
         self.setSpan(row, 0, 1, self.columnCount())
 
-    def fill(self, rows: list[tuple[object, list[str]]], colours: dict[int, str] | None = None) -> None:
+    def fill(self, rows: list[tuple[object, list[str]]], colours: dict[int, str] | None = None,
+             sort_keys: list[list[object]] | None = None) -> None:
         """Rows of (data, cells). A row with a single cell is a heading. `colours` are per row."""
         colours = colours or {}
         kept = self.selected()
+        sorting = self.isSortingEnabled()
+        self.setSortingEnabled(False)
         self.blockSignals(True)
         self.clearSelection()
         self.clearSpans()
@@ -86,8 +108,11 @@ class Table(QTableWidget):
             if len(cells) == 1 < self.columnCount():
                 self.heading(r, cells[0], colours.get(r, "#d9dee7"))
                 continue
+            keys = sort_keys[r] if sort_keys is not None else None
             for c, text in enumerate(cells):
-                item = QTableWidgetItem(text)
+                item = SortItem(text)
+                if keys is not None and c < len(keys) and keys[c] is not None:
+                    item.setData(SORT_ROLE, keys[c])
                 if c == 0 and r in colours:
                     item.setForeground(QColor(colours[r]))
                 if c == 0:
@@ -96,6 +121,8 @@ class Table(QTableWidget):
             if data is not None and data == kept:
                 self.selectRow(r)
         self.blockSignals(False)
+        if sorting:
+            self.setSortingEnabled(True)
         self.itemSelectionChanged.emit()
 
     def selected(self):

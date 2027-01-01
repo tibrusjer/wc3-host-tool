@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 jobs:
   test:
     runs-on: windows-latest
@@ -22,7 +26,8 @@ jobs:
           python-version: "3.14"
           cache: pip
           cache-dependency-path: requirements*.txt
-      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt ruff
+      - run: ruff check .
       - run: python -m pytest -q
         env:
           QT_QPA_PLATFORM: offscreen
@@ -38,11 +43,14 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: python -m pip install -r requirements-dev.txt
-      - name: The tag must match the version in the code
+      - name: The tag must match the version in the code and release notes
         if: github.ref_type == 'tag'
         shell: bash
-        run: test "$GITHUB_REF_NAME" = "v$(python -c 'import wc3host; print(wc3host.__version__)')"
-      - run: pyinstaller --noconfirm --onefile --windowed --name WC3HostTool --icon assets/icon.ico main.py
+        run: |
+          version="$(python -c 'import wc3host; print(wc3host.__version__)')"
+          test "$GITHUB_REF_NAME" = "v$version"
+          grep -q "$version" RELEASE_NOTES.md
+      - run: pyinstaller --noconfirm WC3HostTool.spec
       - name: The program must start and keep running
         shell: pwsh
         env:

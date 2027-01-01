@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea,
-                               QStackedWidget, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
+                               QMessageBox, QScrollArea, QStackedWidget, QSystemTrayIcon,
+                               QTabWidget, QVBoxLayout, QWidget)
 
 from .. import replay, system
 from ..config import Config
@@ -37,12 +39,34 @@ def offline_status(running_for: float | None, linked: bool) -> str:
     return "Warcraft III is running without the link. Restart the game"
 
 
+class _ReplayJob(QThread):
+    loaded = Signal(list)  # [(game_id, Replay, fresh), ...]
+
+    def __init__(self, folder: Path, targets: list[tuple[int, str, set[str], float, float | None, bool]],
+                 bulk: bool, parent=None):
+        super().__init__(parent)
+        self.folder, self.targets, self.bulk = folder, targets, bulk
+
+    def run(self) -> None:
+        results = []
+        candidates = replay.scan_saved(self.folder) if self.bulk else None
+        for game_id, lobby, members, started, duration, fresh in self.targets:
+            found = (replay.find_saved(self.folder, lobby, members, started, duration, candidates)
+                     if self.bulk else replay.find_for(self.folder, lobby, members, started))
+            if found:
+                results.append((game_id, found, fresh))
+        self.loaded.emit(results)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, config: Config, engine: Engine, demo: bool = False):
         super().__init__()
         self.engine, self.demo = engine, demo
+        self._closing = False
+        self._workers: list[_ReplayJob] = []
+        self._dot_color = ""
         self.setWindowTitle("WC3 Host Tool" + (" (demo, simulated game)" if demo else ""))
-        self.resize(1180, 760)
+        self.resize(config.settings.window_width, config.settings.window_height)
 
         self.lobby = LobbyPage(engine)
         self.hosting = HostingPage(config)
@@ -55,6 +79,7 @@ class MainWindow(QMainWindow):
         self.status.setObjectName("title")
         self.latest = QLabel()  # newest activity, also readable without a lobby
         self.latest.setObjectName("hint")
+        self.latest.setTextFormat(Qt.TextFormat.PlainText)
         self.launch = button("Launch Warcraft III", self._launch)
         self.view = button("Game setup", self._switch_view)
         self.small = button("Compact", self._toggle_compact,
@@ -114,13 +139,22 @@ class MainWindow(QMainWindow):
         engine.on_milestone = self._milestone
         engine.on_game_over = self._read_replay
         engine.on_early_leavers = self._ask_about_leavers
-        self.replays = None if demo else system.find_replays()
+        self.replays = None
         self.discord = Discord(self._log, self)
+        self.discord.test_result.connect(self.settings.discord_test_result)
         self.settings.discord_test.connect(
-            lambda: self.discord.send(config.settings.discord_url, "WC3 Host Tool is connected."))
+            lambda: self.discord.send(config.settings.discord_url, "WC3 Host Tool is connected.",
+                                      test=True))
         self.tray = QSystemTrayIcon(app_icon(), self)
         self.tray.setToolTip("WC3 Host Tool")
-        self.tray.activated.connect(lambda _r: self._to_front())
+        tray_menu = QMenu(self)
+        tray_menu.addAction("Show", self._to_front)
+        self._tray_host = tray_menu.addAction("Start hosting", self._toggle)
+        tray_menu.addSeparator()
+        tray_menu.addAction("Quit", self._quit)
+        self.tray.setContextMenu(tray_menu)
+        self.tray.activated.connect(lambda reason: reason == QSystemTrayIcon.ActivationReason.Trigger
+                                    and self._to_front())
         self.tray.messageClicked.connect(self._to_front)
         self.tray.show()
         self.setWindowIcon(app_icon())
@@ -186,16 +220,49 @@ class MainWindow(QMainWindow):
         if self.engine.config.settings.check_maps and self.engine.config.profile.maps:
             self.online.check()
 
+    def _replays_dir(self) -> Path | None:
+        if self.replays is not None:
+            return self.replays
+        if self.demo:
+            return None
+        return system.find_replays(self.engine.config.settings.maps_dir)
+
+    def _start_replay_job(self, folder: Path,
+                          targets: list[tuple[int, str, set[str], float, float | None, bool]],
+                          bulk: bool, on_empty=None) -> None:
+        job = _ReplayJob(folder, targets, bulk, self)
+        self._workers.append(job)
+
+        def done(results: list) -> None:
+            if self._closing:
+                return
+            for game_id, found, fresh in results:
+                self.engine.replay_read(game_id, found, fresh=fresh)
+            if not results and on_empty is not None:
+                on_empty()
+
+        def cleanup() -> None:
+            if job in self._workers:
+                self._workers.remove(job)
+            job.deleteLater()
+
+        job.loaded.connect(done)
+        job.finished.connect(cleanup)
+        job.start()
+
     def _read_old_replays(self) -> None:
         """Statistics for games recorded before the tool read them."""
-        if self.replays is None:
+        folder = self._replays_dir()
+        if folder is None or self._closing:
             return
-        for game in self.engine.store.games(20):
-            if game.stats is None and game.status != "running":
-                members = {m.casefold() for team in game.teams.values() for m in team}
-                found = replay.find_saved(self.replays, game.lobby, members, game.started)
-                if found:
-                    self.engine.replay_read(game.id, found, fresh=False)
+        targets = [
+            (game.id, game.lobby, {m.casefold() for team in game.teams.values() for m in team},
+             game.started, game.duration, False)
+            for game in self.engine.store.games(20)
+            if game.stats is None and game.status != "running"
+        ]
+        if targets:
+            self._start_replay_job(folder, targets, bulk=True)
 
     def _tick(self) -> None:
         self.engine.tick()
@@ -222,10 +289,15 @@ class MainWindow(QMainWindow):
             monotonic() - self._running_since if running else None, self._linked)
             if offline else e.status())
         color = "#c25b56" if e.phase is Phase.OFFLINE else "#69b36b"
-        self.dot.setStyleSheet(f"color: {color}; font-size: 14pt;")
+        if color != self._dot_color:
+            self._dot_color = color
+            self.dot.setStyleSheet(f"color: {color}; font-size: 14pt;")
         self.launch.setVisible(offline and not running and not self.compact)
-        self.host.setText("Stop hosting" if e.hosting else "Start hosting")
+        host_label = "Stop hosting" if e.hosting else "Start hosting"
+        self.host.setText(host_label)
+        self._tray_host.setText(host_label)
         self.host.setEnabled(e.hosting or e.phase is not Phase.OFFLINE)
+        self._tray_host.setEnabled(e.hosting or e.phase is not Phase.OFFLINE)
         active = e.hosting or e.lobby is not None
         if active != self._active and not self.compact:  # switch once, then respect the host's own choice
             self._active = active
@@ -277,24 +349,28 @@ class MainWindow(QMainWindow):
 
     def _milestone(self, kind: str) -> None:
         lobby, config = self.engine.lobby, self.engine.config
-        if self.demo or not config.settings.discord_url or config.profile.private:
+        if (self.demo or lobby is None or not config.settings.discord_url
+                or lobby.private is True or (lobby.private is None and config.profile.private)):
             return
         self.discord.send(config.settings.discord_url, lobby_message(kind, lobby))
 
     def _read_replay(self, game_id: int, attempt: int = 0) -> None:
         """The game writes the replay a little after the match, so look a few times."""
         waits = (4, 10, 25)
-        if self.replays is None or attempt == len(waits):
+        folder = self._replays_dir()
+        if folder is None or self._closing or attempt == len(waits):
             return
 
         def look() -> None:
+            if self._closing:
+                return
             game = self.engine.store.game(game_id)
+            if game is None:
+                return
             members = {m.casefold() for team in game.teams.values() for m in team}
-            found = replay.find_for(self.replays, game.lobby, members, game.started)
-            if found:
-                self.engine.replay_read(game_id, found)
-            else:
-                self._read_replay(game_id, attempt + 1)
+            self._start_replay_job(
+                folder, [(game_id, game.lobby, members, game.started, game.duration, True)],
+                bulk=False, on_empty=lambda: self._read_replay(game_id, attempt + 1))
         QTimer.singleShot(waits[attempt] * 1000, self, look)
 
     def _switch_view(self) -> None:
@@ -327,6 +403,7 @@ class MainWindow(QMainWindow):
         if self.engine.hosting:
             self.engine.stop_hosting()
         else:
+            self.hosting.flush_save()
             problem = self.engine.start_hosting()
             if problem:
                 QMessageBox.information(self, "Start hosting", problem)
@@ -334,13 +411,30 @@ class MainWindow(QMainWindow):
                 self.tabs.setCurrentWidget(self.stage)
         self.refresh()
 
+    def _quit(self) -> None:
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
     def _launch(self) -> None:
         if not system.launch_game():
             QMessageBox.information(self, "Launch Warcraft III",
                                     "Battle.net was not found. Start Warcraft III yourself.")
 
     def closeEvent(self, event) -> None:
+        self._closing = True
         self.timer.stop()
+        self.map_timer.stop()
+        self.browse.timer.stop()
+        self.hosting.flush_save()
+        if not self.compact and not self.demo:
+            s = self.engine.config.settings
+            s.window_width, s.window_height = self.width(), self.height()
+            self.engine.config.save()
         self.tray.hide()
         self.hosting.finish()
+        for worker in list(self._workers):
+            worker.wait()
+        self._workers.clear()
         super().closeEvent(event)

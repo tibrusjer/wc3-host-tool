@@ -1,30 +1,8 @@
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QCheckBox
+from PySide6.QtWidgets import QCheckBox
 
 from wc3host.config import Config
-from wc3host.engine import Engine
-from wc3host.store import Store
 from wc3host.ui.leavers import LeaverDialog
-from wc3host.ui.window import MainWindow
-
-
-@pytest.fixture
-def window(tmp_path):
-    app = QApplication.instance() or QApplication([])
-    config = Config(tmp_path)
-    for name in "AB":
-        (tmp_path / f"{name}.w3x").write_bytes(b"")
-    config.settings.maps_dir = str(tmp_path)
-    w = MainWindow(config, Engine(config, Store(":memory:"), lambda *_: None), demo=True)
-    w.hosting.finish()
-    app.processEvents()
-    yield w
-    w.close()
 
 
 def lobby(window):

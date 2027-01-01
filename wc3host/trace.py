@@ -16,6 +16,12 @@ MAX_BYTES = 2_000_000
 class Trace:
     def __init__(self, path: Path):
         self._size, self._repeat = 0, ""
+        self._file = None
+        try:
+            if path.is_file() and path.stat().st_size > 0:
+                path.replace(path.with_name(path.stem + ".prev" + path.suffix))
+        except OSError:
+            pass
         try:
             self._file = open(path, "w", encoding="utf-8")
         except OSError:
@@ -24,9 +30,16 @@ class Trace:
     def note(self, text: str) -> None:
         if self._file and self._size < MAX_BYTES:
             line = f"{strftime('%H:%M:%S')} {text}\n"
-            self._size += len(line)
-            self._file.write(line)
-            self._file.flush()
+            try:
+                self._size += len(line.encode("utf-8"))
+                self._file.write(line)
+                self._file.flush()
+            except OSError:
+                try:
+                    self._file.close()
+                except OSError:
+                    pass
+                self._file = None
 
     def sent(self, message: str, payload: dict) -> None:
         if message == "SendGameChatMessage":

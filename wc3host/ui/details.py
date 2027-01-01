@@ -52,7 +52,7 @@ class GameDialog(QDialog):
                 continue
             rows += [(m, [m, *cells.get(m, [""] * len(columns))]) for m in members]
         self.table.fill(rows, colours)
-        for column in range(1, len(columns)):
+        for column in range(1, len(columns) + 1):
             self.table.resizeColumnToContents(column)
         layout.addWidget(self.table, 1)
         layout.addWidget(hint("Recorded by the map itself." if columns else

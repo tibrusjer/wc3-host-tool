@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import zipfile
 from contextlib import closing
@@ -57,9 +58,11 @@ def _unpack(source: Path, folder: Path) -> dict[str, Path]:
         with closing(sqlite3.connect(made[DATABASE])) as db:
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("damaged")
-            kinds = db.execute("SELECT type, name FROM sqlite_master").fetchall()
-            if not TABLES <= {name for kind, name in kinds if kind == "table"} or any(
-                    kind in ("trigger", "view") for kind, _name in kinds):
+            kinds = db.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
+            if not TABLES <= {name for kind, name, _sql in kinds if kind == "table"} or any(
+                    kind in ("trigger", "view")
+                    or (isinstance(sql, str) and sql.lstrip().upper().startswith("CREATE VIRTUAL TABLE"))
+                    for kind, _name, sql in kinds):
                 raise ValueError("another database")
     except (KeyError, RuntimeError, NotImplementedError, EOFError, zipfile.BadZipFile, sqlite3.Error,
             ValueError) as error:
@@ -80,15 +83,18 @@ def prepare(source: Path, folder: Path) -> None:
     """Check a backup and keep it for the next start."""
     _clear(_unpack(source, folder))
     part = folder / (PENDING + ".part")
-    part.write_bytes(source.read_bytes())
-    os.replace(part, folder / PENDING)
+    try:
+        shutil.copyfile(source, part)
+        os.replace(part, folder / PENDING)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def _adapt(path: Path, maps_dir: str) -> None:
     """Point a backup from another PC to this PC's folders."""
     raw = json.loads(path.read_text("utf-8"))
     settings = raw["settings"]
-    if not Path(str(settings.get("install_dir") or "-")).is_dir():
+    if not (Path(str(settings.get("install_dir") or "-")) / "_retail_").is_dir():
         settings["install_dir"] = ""
     old = settings.get("maps_dir")
     if isinstance(old, str) and old and not Path(old).is_dir():
@@ -105,6 +111,20 @@ def _adapt(path: Path, maps_dir: str) -> None:
     path.write_text(json.dumps(raw, indent=2, ensure_ascii=False), "utf-8")
 
 
+def _save_raw(folder: Path, target: Path) -> None:
+    """Raw file backup fallback when the current database cannot be opened by SQLite."""
+    part = target.with_name(target.name + ".part")
+    try:
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in (CONFIG, DATABASE):
+                path = folder / name
+                if path.exists():
+                    archive.write(path, name)
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def apply_pending(folder: Path, maps_dir: str = "") -> str | None:
     """Carry out a prepared restore. Returns what to tell the user, if anything."""
     pending = folder / PENDING
@@ -116,7 +136,15 @@ def apply_pending(folder: Path, maps_dir: str = "") -> str | None:
         _adapt(made[CONFIG], maps_dir)
         before = folder / f"before-restore-{strftime('%Y%m%d-%H%M%S')}.zip"
         if (folder / CONFIG).exists() and (folder / DATABASE).exists():
-            save(folder, before)
+            try:
+                save(folder, before)
+            except sqlite3.Error:
+                try:
+                    _save_raw(folder, before)
+                except OSError:
+                    before.unlink(missing_ok=True)
+        for suffix in ("-journal", "-wal", "-shm"):
+            (folder / (DATABASE + suffix)).unlink(missing_ok=True)
         # The database first: if that fails because it is in use, nothing has changed.
         os.replace(made[DATABASE], folder / DATABASE)
         os.replace(made[CONFIG], folder / CONFIG)

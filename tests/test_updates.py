@@ -1,6 +1,5 @@
 import pytest
 
-from test_ui import window  # noqa: F401
 from wc3host import __version__, updates
 from wc3host.ui.settings import SettingsPage
 

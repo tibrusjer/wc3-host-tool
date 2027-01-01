@@ -4,8 +4,7 @@ import zipfile
 
 import pytest
 
-from test_maps import w3i, w3x
-from test_ui import window  # noqa: F401
+from conftest import w3i, w3x
 from wc3host import backup, downloads, report
 from wc3host.config import Config
 from wc3host.store import Store

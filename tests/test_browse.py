@@ -1,8 +1,7 @@
 import pytest
 from PySide6.QtCore import Qt
 
-from test_maps import w3i, w3x
-from test_ui import window  # noqa: F401
+from conftest import w3i, w3x
 from wc3host import downloads, epicwar
 from wc3host.ui.browse import BrowsePage
 

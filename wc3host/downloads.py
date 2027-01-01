@@ -13,16 +13,32 @@ from .mpq import Archive
 
 
 WATCHED = EXTENSIONS | {".zip"}
-MAX_MAP = 1_000_000_000  # far above what the game takes; stops a zip that unpacks without end
+MAX_MAP = 512_000_000  # far above what the game takes; stops a zip that unpacks without end
+MAX_ZIP_TOTAL = 1_000_000_000
+MAX_ZIP_MAPS = 200
+_RESERVED = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", re.I)
+
+
+def _safe_name(raw_name: str) -> str:
+    leaf = re.sub(r'[<>:"|?*\x00-\x1f]', "_", re.split(r"[\\/]", raw_name)[-1])
+    stem, ext = os.path.splitext(leaf)
+    stem = stem.rstrip(" .")
+    if not stem:
+        return ""
+    if _RESERVED.fullmatch(stem):
+        stem = "_" + stem
+    return stem + ext
 
 
 def _maps_in(archive: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, str]]:
     """Maps in a zip with the file name each gets. Folders inside the zip are ignored."""
     found = {}
     for info in archive.infolist():
-        name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", re.split(r"[\\/]", info.filename)[-1])
-        if os.path.splitext(name)[1].casefold() in EXTENSIONS and not name.startswith("._"):
+        name = _safe_name(info.filename)
+        if name and os.path.splitext(name)[1].casefold() in EXTENSIONS and not name.startswith("._"):
             found.setdefault(name.casefold(), (info, name))
+            if len(found) >= MAX_ZIP_MAPS:
+                break
     return list(found.values())
 
 
@@ -70,24 +86,32 @@ def add_all(path: Path, maps_dir: Path) -> list[Path]:
         return [add(path, maps_dir)]
     folder = target_folder(maps_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    added, present = [], 0
+    added, present, total_left = [], 0, MAX_ZIP_TOTAL
     try:
         with zipfile.ZipFile(path) as archive:
             for info, name in _maps_in(archive):
+                if total_left <= 0:
+                    raise OSError("the zip is too large")
                 target = folder / name
                 if target.exists():
                     present += 1
                     continue
                 part = target.with_name(name + ".part")
                 try:
-                    left = MAX_MAP
+                    left = min(MAX_MAP, total_left)
+                    written = 0
                     with archive.open(info) as data, open(part, "wb") as out:
                         while left >= 0 and (block := data.read(1 << 20)):
                             left -= len(block)
+                            written += len(block)
                             out.write(block)
-                    if left >= 0 and is_map(part):
-                        os.rename(part, target)
-                        added.append(target)
+                    if left >= 0:
+                        total_left -= written
+                        if is_map(part):
+                            os.rename(part, target)
+                            added.append(target)
+                    else:
+                        raise OSError("the zip is too large")
                 finally:
                     part.unlink(missing_ok=True)
     except (RuntimeError, NotImplementedError, EOFError, zlib.error, zipfile.BadZipFile) as error:

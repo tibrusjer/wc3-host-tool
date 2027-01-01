@@ -82,7 +82,7 @@ def _local_search(players, sizes, before, score, rng):
 
 def plan(lobby: Lobby, elo: dict[str, float]) -> dict[str, int]:
     """Target team for every playing human in a lobby; empty when nothing to balance."""
-    players = lobby.players
+    players = [p for p in lobby.players if p.name]
     teams = sorted({s.team for s in lobby.slots
                     if not s.is_observer and (s.human or s.status == SLOT_OPEN)})
     if len(teams) < 2 or len(players) < 2:
@@ -111,6 +111,8 @@ def next_step(lobby: Lobby, target: dict[str, int]) -> tuple | None:
             if a.team == target[b.name] and b.team == target[a.name]:
                 return "swap", a.name, b.name
     for a in wrong:
+        if a.team_locked and not a.is_self:
+            continue
         goal = target[a.name]
         if any(s.team == goal and s.status == SLOT_OPEN and not s.is_observer for s in lobby.slots):
             return "move", a.name, goal

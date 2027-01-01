@@ -47,14 +47,16 @@ def _decrypt(data: bytes, key: int) -> bytes:
 def _unpack(data: bytes, size: int) -> bytes:
     if len(data) >= size:
         return data[:size]
+    if not data:
+        raise ValueError("empty")
     method, body = data[0], data[1:]
     if method == 0x02:
         return zlib.decompressobj().decompress(body, size)
     if method == 0x10:
-        return bz2.decompress(body)[:size]
+        return bz2.BZ2Decompressor().decompress(body, max_length=size)
     if method == 0x12:
         # one zero byte, 5 bytes of properties, 8 bytes of size, then raw LZMA
-        return lzma.decompress(body[1:], format=lzma.FORMAT_ALONE)[:size]
+        return lzma.LZMADecompressor(format=lzma.FORMAT_ALONE).decompress(body[1:], max_length=size)
     raise ValueError(f"unsupported compression {method:#x}")
 
 
@@ -144,7 +146,10 @@ class Archive:
         offsets = struct.unpack(f"<{count + 1}I", table)
         out = []
         for i in range(count):
-            piece = data[offsets[i]:offsets[i + 1]]
+            start, end = offsets[i], offsets[i + 1]
+            if not 0 <= start <= end <= len(data):
+                raise ValueError("bad sector offsets")
+            piece = data[start:end]
             if key is not None:
                 piece = _decrypt(piece, key + i & _MASK)
             out.append(_unpack(piece, min(self._sector, size - i * self._sector)))

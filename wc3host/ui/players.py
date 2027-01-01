@@ -6,7 +6,7 @@ from time import localtime, strftime
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QMenu, QPushButton, QSplitter, QVBoxLayout, QWidget)
+                               QMenu, QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from ..engine import Engine
 from ..protocol import plain, short_name
@@ -44,6 +44,9 @@ class PlayersPage(QWidget):
         top.addWidget(self.groups)
 
         self.people = Table(["Player", "Rating", "Wins", "Losses", "Played", "Last game", "Notes"])
+        self.people.setSortingEnabled(True)
+        self.people.horizontalHeader().setSortIndicatorShown(True)
+        self.people.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         for column, width in enumerate((240, 70, 60, 65, 65, 100)):
             self.people.setColumnWidth(column, width)
         self.people.itemSelectionChanged.connect(self._person_selected)
@@ -93,20 +96,30 @@ class PlayersPage(QWidget):
         return self.groups.currentText() or self.engine.group
 
     def _show_people(self) -> None:
-        query, rows = self.search.text().strip().casefold(), []
+        query, rows, sort_keys = self.search.text().strip().casefold(), [], []
         for p in self.engine.store.people(self._group()):
-            if query not in p["name"].casefold():
-                continue
             notes = ["Admin"] if p["admin"] else []
             if p["ban"] is not None:
                 notes.append("Banned" + (f": {p['ban']}" if p["ban"] else ""))
             r, h = p["rating"], p["history"]
             if notes_text(h):
                 notes.append(notes_text(h))
+            note_col = ", ".join(notes)
+            if query and query not in p["name"].casefold() and query not in note_col.casefold():
+                continue
             last = strftime("%d %b %Y", localtime(h.last)) if h.last else ""
             numbers = [f"{r.elo:.0f}", str(r.wins), str(r.losses)] if r else ["", "", ""]
-            rows.append((p["name"], [p["name"], *numbers, str(h.games or ""), last, ", ".join(notes)]))
-        self.people.fill(rows)
+            rows.append((p["name"], [p["name"], *numbers, str(h.games or ""), last, note_col]))
+            sort_keys.append([
+                p["name"].casefold(),
+                r.elo if r else -1.0,
+                r.wins if r else -1,
+                r.losses if r else -1,
+                h.games or 0,
+                h.last or 0.0,
+                note_col.casefold(),
+            ])
+        self.people.fill(rows, sort_keys=sort_keys)
 
     def _person(self) -> str | None:
         """The selected player, or a full BattleTag typed in the search field."""
@@ -116,7 +129,7 @@ class PlayersPage(QWidget):
 
     def _person_selected(self) -> None:
         name, store = self._person(), self.engine.store
-        banned = bool(name) and any(b["key"] == name.casefold() for b in store.bans())
+        banned = bool(name) and store.exact_ban(name) is not None
         admin = bool(name) and store.is_admin(name)
         self.rating.setEnabled(bool(name and self._group()))
         self.ban.setEnabled(bool(name))
@@ -163,16 +176,25 @@ class PlayersPage(QWidget):
     def _import(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Import bans, one Name#1234 per line", "",
                                               "Text files (*.txt *.csv);;All files (*)")
-        if path:
+        if not path:
+            return
+        try:
             count = self.engine.store.import_bans(Path(path).read_text("utf-8", errors="replace"))
-            self.engine.on_log(f"Imported {count} bans")
-            self.engine.on_lists()
+        except OSError as error:
+            QMessageBox.warning(self, "Import bans", f"The ban list could not be read.\n\n{error}")
+            return
+        self.engine.on_log(f"Imported {count} bans")
+        self.engine.on_lists()
 
     def _export(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Export bans", "bans.txt", "Text files (*.txt)")
-        if path:
+        if not path:
+            return
+        try:
             lines = [f"{b['name']} {b['reason']}".strip() for b in self.engine.store.bans()]
             Path(path).write_text("\n".join(lines) + "\n", "utf-8")
+        except OSError as error:
+            QMessageBox.warning(self, "Export bans", f"The ban list could not be saved.\n\n{error}")
 
     # Games
     def _games_part(self) -> QWidget:

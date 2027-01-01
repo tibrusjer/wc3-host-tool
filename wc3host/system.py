@@ -15,6 +15,8 @@ if sys.platform == "win32":
 _GAME_KEY = r"Software\Blizzard Entertainment\Warcraft III"
 _LOCAL_FILES = "Allow Local Files"
 _UNINSTALL = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+CLOUD_ONLY = 0x00400000 | 0x00040000 | 0x00001000
+_KERNEL32 = None
 
 
 def _registry(root, key: str, name: str):
@@ -57,11 +59,27 @@ def find_maps() -> Path | None:
     return folder if folder.is_dir() else None
 
 
-def find_replays() -> Path | None:
+def find_replays(maps_dir: str | Path | None = None) -> Path | None:
     """Holds one folder per Battle.net account."""
+    if maps_dir:
+        base = Path(maps_dir)
+        candidates = [base.parent / "BattleNet"]
+        if base.name.casefold() == "download":
+            candidates.append(base.parent.parent / "BattleNet")
+        for folder in candidates:
+            if folder.is_dir():
+                return folder
     maps = find_maps()
     folder = maps.parent / "BattleNet" if maps else None
     return folder if folder and folder.is_dir() else None
+
+
+def set_app_id(app_id: str = "WC3HostTool") -> None:
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+        except (AttributeError, OSError):
+            pass
 
 
 def play_alert() -> None:
@@ -89,15 +107,23 @@ class _Process(ctypes.Structure):
                 ("name", wintypes.WCHAR * 260)]
 
 
+def _kernel32():
+    global _KERNEL32
+    if _KERNEL32 is None:
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        for function in (kernel.Process32FirstW, kernel.Process32NextW):
+            function.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Process)]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        _KERNEL32 = kernel
+    return _KERNEL32
+
+
 def is_running(program: str = "Warcraft III.exe") -> bool:
     """Look the program up in Windows' process list. The process itself is not opened."""
     if sys.platform != "win32":
         return False
-    kernel = ctypes.WinDLL("kernel32")
-    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    for function in (kernel.Process32FirstW, kernel.Process32NextW):
-        function.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Process)]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel = _kernel32()
     snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     if snapshot in (None, wintypes.HANDLE(-1).value):
         return False

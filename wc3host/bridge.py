@@ -10,8 +10,9 @@ from PySide6.QtWebSockets import QWebSocket, QWebSocketServer
 
 from .webui import PORT
 
-_GAME_URL = re.compile(r"ws://(?:127\.0\.0\.1|localhost):\d{1,5}/webui-socket/\d{5,24}")
+_GAME_URL = re.compile(r"ws://(?:127\.0\.0\.1|localhost):(\d{1,5})/webui-socket/[0-9A-Za-z-]{5,64}")
 _ORIGIN = re.compile(r"http://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?")
+MAX_PAGES = 8
 
 
 class Bridge(QObject):
@@ -23,6 +24,7 @@ class Bridge(QObject):
     def __init__(self, port: int = PORT, parent: QObject | None = None):
         super().__init__(parent)
         self._pages: list[QWebSocket] = []
+        self._owner: QWebSocket | None = None
         self._url = ""  # contains the session id: never log it
         self._live = False
         self._game: QWebSocket | None = None
@@ -42,24 +44,35 @@ class Bridge(QObject):
 
     def _accept(self) -> None:
         page = self._server.nextPendingConnection()
+        if len(self._pages) >= MAX_PAGES:
+            page.close()
+            page.deleteLater()
+            return
         self._pages.append(page)
-        page.textMessageReceived.connect(self._hello)
-        page.disconnected.connect(lambda: self._page_closed(page))
+        page.textMessageReceived.connect(lambda text, p=page: self._hello(p, text))
+        page.disconnected.connect(lambda p=page: self._page_closed(p))
 
     def _page_closed(self, page: QWebSocket) -> None:
+        if page is self._owner:
+            self._owner = None
         if page in self._pages:
             self._pages.remove(page)
             page.deleteLater()
 
-    def _hello(self, text: str) -> None:
+    def _hello(self, page: QWebSocket, text: str) -> None:
         try:
             url = json.loads(text).get("url", "")
         except (ValueError, AttributeError):
             return
-        if not isinstance(url, str) or not _GAME_URL.fullmatch(url):
+        match = _GAME_URL.fullmatch(url) if isinstance(url, str) else None
+        if not match or not 1 <= int(match[1]) <= 65535:
             self.problem.emit("The game sent an address this version does not understand")
             return
+        # Do not let another local page hijack or drop a live game session.
+        if self._live and self._owner is not None and page is not self._owner:
+            return
         if url != self._url or not self._live:
+            self._owner = page
             self._url = url
             self._connect_game()
 
@@ -118,4 +131,5 @@ class Bridge(QObject):
             page.blockSignals(True)
             page.close()
         self._pages.clear()
+        self._owner = None
         self._server.close()

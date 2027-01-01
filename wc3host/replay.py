@@ -11,6 +11,8 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .system import CLOUD_ONLY
+
 MAGIC = b"Warcraft III recorded game\x1a\0"
 MAX_SIZE = 256 * 1024 * 1024
 WON, LOST = 0x09, 0x08
@@ -19,7 +21,6 @@ EARLY = 180  # seconds before the end; at the end itself everybody leaves
 _MMD = re.compile(rb"MMD\.Dat\0val:\d+\0([^\0]{1,250})\0")
 
 _CODE = re.compile(r"[A-Z]\d{6}")  # statistics about single units and items
-CLOUD_ONLY = 0x00400000 | 0x00001000
 
 
 def clock_text(seconds: float) -> str:
@@ -85,14 +86,20 @@ def _inflate(raw: bytes) -> bytes:
         raise ValueError("not a Warcraft III replay")
     header, _packed, _version, total, blocks = struct.unpack_from("<5I", raw, 0x1C)
     build = struct.unpack_from("<I", raw, 0x34)[0]
-    if total > MAX_SIZE or blocks > 1_000_000:
+    if total > MAX_SIZE or blocks > 1_000_000 or header >= len(raw):
         raise ValueError("replay too large")
     wide, at, out = build >= 10032, header, bytearray()
     for _ in range(blocks):
+        step = 12 if wide else 8
+        if at + step > len(raw):
+            raise ValueError("replay cut off")
         size, plain = struct.unpack_from("<II" if wide else "<HH", raw, at)
-        at += 12 if wide else 8
+        at += step
+        if at + size > len(raw):
+            raise ValueError("replay cut off")
+        limit = min(max(plain, 1), MAX_SIZE - len(out) + 1)
         # Blocks are flushed, not finished, so a decompress object is needed.
-        out += zlib.decompressobj().decompress(raw[at:at + size], max(plain, 1))
+        out += zlib.decompressobj().decompress(raw[at:at + size], limit)
         at += size
         if len(out) > MAX_SIZE:
             raise ValueError("replay too large")
@@ -182,17 +189,21 @@ def _actions(data: bytes, at: int, names: dict[int, str], replay: Replay) -> Non
 
 def _statistics(actions: bytes, replay: Replay) -> None:
     people: dict[str, str] = {}
+    canonical = {n.casefold(): n for n in replay.players}
     for found in _MMD.finditer(actions):
         words = re.split(r"(?<!\\) ", found[1].decode("utf-8", "replace"))
         if words[:2] == ["init", "pid"] and len(words) > 3:
             people[words[2]] = " ".join(words[3:]).replace("\\ ", " ")
-        name = people.get(words[1]) if len(words) > 2 else None
-        if name not in replay.players:
+        raw_name = people.get(words[1]) if len(words) > 2 else None
+        name = canonical.get(raw_name.casefold()) if raw_name else None
+        if name is None:
             continue
         if words[0] == "FlagP":
             replay.flags[name] = words[2]
         elif words[0] == "VarP" and len(words) > 4 and not _CODE.search(words[2]):
-            _variable(replay, name, *(w.replace("\\ ", " ") for w in words[2:5]))
+            value = " ".join(words[4:]) if words[4].startswith('"') and len(words) > 5 else words[4]
+            _variable(replay, name, words[2].replace("\\ ", " "), words[3].replace("\\ ", " "),
+                      value.replace("\\ ", " "))
 
 
 def _variable(replay: Replay, name: str, key: str, how: str, text: str) -> None:
@@ -218,7 +229,8 @@ def find_for(folder: Path, lobby: str, members: set[str], since: float) -> Repla
     """The replay of a game that began at `since`, among each account's latest replay."""
     for path in folder.glob("*/Replays/LastReplay.w3g"):
         try:
-            if path.stat().st_mtime < since:
+            info = path.stat()
+            if info.st_mtime < since or getattr(info, "st_file_attributes", 0) & CLOUD_ONLY:
                 continue
             replay = read(path)
         except (OSError, ValueError):
@@ -228,14 +240,30 @@ def find_for(folder: Path, lobby: str, members: set[str], since: float) -> Repla
     return None
 
 
-def find_saved(folder: Path, lobby: str, members: set[str], since: float) -> Replay | None:
-    """Like find_for, for an earlier game: among the replays saved in the hours after it began."""
+def scan_saved(folder: Path) -> list[tuple[Path, float]]:
+    """All local autosaved multiplayer replays as (path, mtime)."""
+    found: list[tuple[Path, float]] = []
     for path in folder.glob("*/Replays/Autosaved/Multiplayer/*.w3g"):
         try:
             info = path.stat()
-            if (not since < info.st_mtime < since + 4 * 3600
-                    or getattr(info, "st_file_attributes", 0) & CLOUD_ONLY):
+            if getattr(info, "st_file_attributes", 0) & CLOUD_ONLY:
                 continue
+            found.append((path, info.st_mtime))
+        except OSError:
+            continue
+    return found
+
+
+def find_saved(folder: Path, lobby: str, members: set[str], since: float,
+               duration: float | None = None,
+               candidates: list[tuple[Path, float]] | None = None) -> Replay | None:
+    """Like find_for, for an earlier game: closest saved replay in the hours after it began."""
+    target = since + (duration or 0.0)
+    items = candidates if candidates is not None else scan_saved(folder)
+    matching = [(path, mtime) for path, mtime in items if since < mtime < since + 4 * 3600]
+    matching.sort(key=lambda item: abs(item[1] - target))
+    for path, _mtime in matching:
+        try:
             replay = read(path)
         except (OSError, ValueError):
             continue

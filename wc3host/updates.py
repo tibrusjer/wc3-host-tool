@@ -49,8 +49,10 @@ class AppUpdates(QObject):
             return
         self._busy = True
         request = QNetworkRequest(QUrl(LATEST))
-        request.setRawHeader(b"User-Agent", b"WC3HostTool")
+        request.setRawHeader(b"User-Agent", f"WC3HostTool/{__version__}".encode())
         request.setRawHeader(b"Accept", b"application/vnd.github+json")
+        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                             QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy)
         request.setTransferTimeout(20_000)
         reply = self._network.get(request)
         reply.downloadProgress.connect(lambda got, _all: got > MAX_SIZE and reply.abort())
