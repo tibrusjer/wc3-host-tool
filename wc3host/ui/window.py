@@ -3,13 +3,14 @@ from __future__ import annotations
 from time import monotonic
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea, QStackedWidget, QSystemTrayIcon, QTabWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea,
+                               QStackedWidget, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import replay, system
 from ..config import Config
 from ..discord import Discord, lobby_message
 from ..engine import Engine, Phase
+from ..online import OpenLobbies
 from .hosting import HostingPage
 from .leavers import LeaverDialog
 from .lobby import LobbyPage
@@ -18,6 +19,7 @@ from .settings import SettingsPage
 from .widgets import app_icon, button
 
 
+MAP_CHECK = 20 * 60  # seconds between looks for newer map versions
 CONNECT_GRACE = 30  # seconds a running game gets to report in
 
 
@@ -110,6 +112,17 @@ class MainWindow(QMainWindow):
         self.settings.changed.connect(self._check_link)
         self.settings.maps_changed.connect(self.hosting.scan)
         self.hosting.changed.connect(lambda: self.lobby.refresh(force=True))
+        self.online = OpenLobbies(self)
+        self.online.found.connect(self.hosting.online_maps)
+        self.online.failed.connect(lambda: self.hosting.online_maps(None))
+        self.hosting.check_online.connect(self.online.check)
+        self.hosting.news.connect(self._log)
+        self.map_timer = QTimer(self, interval=MAP_CHECK * 1000)
+        self.map_timer.timeout.connect(self._check_maps)
+        if not demo:
+            self.map_timer.start()
+            QTimer.singleShot(3000, self, self._check_maps)
+            QTimer.singleShot(1000, self, self._read_old_replays)
         self._check_link()
         self._running_since: float | None = None
         self._next_look = 0.0
@@ -117,6 +130,22 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._tick)
         self.timer.start()
         self._tick()
+
+    def _check_maps(self) -> None:
+        self.hosting.scan()
+        if self.engine.config.settings.check_maps and self.engine.config.profile.maps:
+            self.online.check()
+
+    def _read_old_replays(self) -> None:
+        """Statistics for games recorded before the tool read them."""
+        if self.replays is None:
+            return
+        for game in self.engine.store.games(20):
+            if game.stats is None and game.status != "running":
+                members = {m.casefold() for team in game.teams.values() for m in team}
+                found = replay.find_saved(self.replays, game.lobby, members, game.started)
+                if found:
+                    self.engine.replay_read(game.id, found, fresh=False)
 
     def _tick(self) -> None:
         self.engine.tick()

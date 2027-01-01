@@ -9,6 +9,9 @@ from pathlib import Path
 
 from . import ratings
 
+MODE = " · "  # between map and game mode in a rating group
+SAME_RESULTS = 6  # confirmed games before a statistic may suggest a winner
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bans(key TEXT PRIMARY KEY, name TEXT, reason TEXT, by TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS admins(key TEXT PRIMARY KEY, name TEXT, at REAL);
@@ -56,6 +59,9 @@ class Game:
     winner: int | None
     status: str  # running | pending | rated | ignored
     deltas: dict[str, float]
+    base: str = ""  # rating group without the game mode
+    mode: str = ""
+    stats: dict[str, dict] | None = None  # None: no replay was read
 
 
 class Store:
@@ -63,6 +69,10 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        have = {r["name"] for r in self.db.execute("PRAGMA table_info(games)")}
+        for column in ("base", "mode", "stats"):
+            if column not in have:
+                self.db.execute(f"ALTER TABLE games ADD COLUMN {column} TEXT")
         with self.db:  # games recorded before player history existed
             for row in self.db.execute(
                     "SELECT id, teams FROM games WHERE id NOT IN (SELECT game FROM seats)").fetchall():
@@ -160,7 +170,11 @@ class Store:
     def rating(self, name: str, group: str) -> Rating:
         row = self.db.execute("SELECT name,elo,games,wins,losses FROM ratings WHERE key=? AND grp=?",
                               (name.casefold(), group)).fetchone()
-        return Rating(*row) if row else Rating(name)
+        if row:
+            return Rating(*row)
+        base, mode, _ = group.partition(MODE)
+        # New in this mode: begin with the rating for the map as a whole.
+        return Rating(name, self.rating(name, base).elo) if mode else Rating(name)
 
     def set_elo(self, name: str, group: str, elo: float) -> None:
         with self.db:
@@ -201,12 +215,14 @@ class Store:
 
     # Games ---------------------------------------------------------------
     def start_game(self, lobby: str, map_name: str, group: str,
-                   teams: dict[int, list[str]], labels: dict[int, str]) -> int:
+                   teams: dict[int, list[str]], labels: dict[int, str],
+                   base: str = "") -> int:
         with self.db:
             game_id = self.db.execute(
-                "INSERT INTO games(started,lobby,map,grp,teams,labels,status,deltas) "
-                "VALUES(?,?,?,?,?,?,'running','{}')",
-                (time.time(), lobby, map_name, group, json.dumps(teams), json.dumps(labels)),
+                "INSERT INTO games(started,lobby,map,grp,teams,labels,base,status,deltas) "
+                "VALUES(?,?,?,?,?,?,?,'running','{}')",
+                (time.time(), lobby, map_name, group, json.dumps(teams), json.dumps(labels),
+                 base or group),
             ).lastrowid
             self._seat(game_id, teams)
         return game_id
@@ -239,7 +255,53 @@ class Store:
             return {int(k): v for k, v in json.loads(text or "{}").items()}
         return Game(r["id"], r["started"], r["duration"], r["lobby"], r["map"], r["grp"],
                     by_team(r["teams"]), by_team(r["labels"]), r["suggested"], r["winner"],
-                    r["status"], json.loads(r["deltas"] or "{}"))
+                    r["status"], json.loads(r["deltas"] or "{}"), r["base"] or r["grp"],
+                    r["mode"] or "", json.loads(r["stats"]) if r["stats"] else None)
+
+    def set_details(self, game_id: int, mode: str, stats: dict, group: str) -> None:
+        """Statistics from the replay. A result already rated moves along to the group."""
+        game = self.game(game_id)
+        with self.db:
+            self._undo(game)
+            self.db.execute("UPDATE games SET mode=?, stats=?, grp=?, deltas='{}' WHERE id=?",
+                            (mode, json.dumps(stats), group, game_id))
+            if game.status == "rated":
+                self.db.execute("UPDATE games SET status='pending' WHERE id=?", (game_id,))
+        if game.status == "rated":
+            self.rate(game_id, game.winner)
+
+    def last_mode(self, base: str) -> str:
+        row = self.db.execute("SELECT mode FROM games WHERE coalesce(base,grp)=? AND mode<>'' "
+                              "ORDER BY id DESC LIMIT 1", (base,)).fetchone()
+        return row["mode"] if row else ""
+
+    @staticmethod
+    def _markers(game: Game) -> dict[str, int]:
+        """Statistics that only one of two teams has."""
+        seen: dict[str, set[int]] = {}
+        for team, members in game.teams.items():
+            for name in members:
+                for key, value in (game.stats or {}).get(name, {}).items():
+                    if value:
+                        seen.setdefault(key, set()).add(team)
+        return {k: next(iter(t)) for k, t in seen.items() if len(t) == 1}
+
+    def learned_winner(self, game_id: int) -> tuple[int, str] | None:
+        """A winner, and the statistic that pointed the right way in every confirmed game."""
+        game = self.game(game_id)
+        if game is None or not game.stats or len(game.teams) != 2:
+            return None
+        known = [g for g in self.games(1000) if g.status == "rated" and g.base == game.base
+                 and g.stats and len(g.teams) == 2 and g.id != game_id]
+        marks = [(self._markers(g), g.winner) for g in known]
+        found: dict[int, str] = {}
+        for key, team in self._markers(game).items():
+            votes = [(m[key] == winner, winner) for m, winner in marks if key in m]
+            agree = {v for v, _w in votes}
+            if len(votes) >= SAME_RESULTS and len(agree) == 1 and len({w for _v, w in votes}) == 2:
+                other = next(t for t in game.teams if t != team)
+                found.setdefault(team if agree.pop() else other, key)
+        return next(iter(found.items())) if len(found) == 1 else None
 
     def rate(self, game_id: int, winner: int) -> dict[str, float]:
         """Apply a result. A game already rated is undone first, so it never counts twice."""

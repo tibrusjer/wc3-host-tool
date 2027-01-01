@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
+from .maps import rating_group
 from .protocol import MAX_LOBBY_NAME_BYTES
 
 
@@ -51,6 +52,8 @@ class Settings:
     auto_apply_results: bool = False
     alerts: bool = True
     discord_url: str = ""
+    split_modes: bool = True
+    check_maps: bool = True
     active_profile: str = "Default"
 
 
@@ -75,6 +78,7 @@ class Config:
         self.path = folder / "config.json"
         self.settings = Settings()
         self.profiles: dict[str, Profile] = {"Default": Profile()}
+        self.remembered: dict[str, Profile] = {}  # settings last used per map family
         folder.mkdir(parents=True, exist_ok=True)
         if self.path.exists():
             try:
@@ -82,6 +86,8 @@ class Config:
                 self.settings = _load(Settings, raw.get("settings"))
                 loaded = {str(k): _load(Profile, v) for k, v in raw.get("profiles", {}).items()}
                 self.profiles = loaded or self.profiles
+                self.remembered = {str(k): _load(Profile, v)
+                                   for k, v in raw.get("remembered", {}).items()}
             except (ValueError, AttributeError):
                 # Keep the unreadable file for the user instead of overwriting it.
                 self.path.replace(self.path.with_suffix(".broken.json"))
@@ -92,9 +98,36 @@ class Config:
     def profile(self) -> Profile:
         return self.profiles[self.settings.active_profile]
 
+    def choose(self, maps: list[str], players: int = 0) -> bool:
+        """Host other maps. Another map brings back the settings last used with it.
+
+        `players` is the size of a map never hosted before. True when settings changed.
+        """
+        p = self.profile
+        old, new = (rating_group(Path(m[0]).stem) if m else "" for m in (p.maps, maps))
+        if old:
+            self.remembered[old] = replace(p, maps=[])
+        p.maps = maps
+        if not new or new == old:
+            return False
+        known = self.remembered.get(new)
+        if known is None and not old:
+            return False  # the first map: keep what was set up before choosing it
+        if known is None:
+            # Everything tied to the previous map starts afresh, the rest is kept.
+            plain = Profile()
+            known = replace(p, **{name: getattr(plain, name) for name in (
+                "lobby_name", "counter", "password", "rating_group", "min_elo", "min_games",
+                "welcome", "announcement")}, start_players=players or p.start_players)
+        for f in fields(Profile):
+            if f.name != "maps":
+                setattr(p, f.name, getattr(known, f.name))
+        return True
+
     def save(self) -> None:
         raw = {"settings": asdict(self.settings),
-               "profiles": {k: asdict(v) for k, v in self.profiles.items()}}
+               "profiles": {k: asdict(v) for k, v in self.profiles.items()},
+               "remembered": {k: asdict(v) for k, v in self.remembered.items()}}
         temp = self.path.with_suffix(".tmp")
         temp.write_text(json.dumps(raw, indent=2, ensure_ascii=False), "utf-8")
         temp.replace(self.path)

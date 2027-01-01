@@ -3,17 +3,17 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Callable
 
-from . import balance, commands, protocol
+from . import balance, commands, mapinfo, protocol
 from .config import Config, Profile, expand_lobby_name
 from .maps import rating_group
 from .protocol import Lobby, Slot
 from .replay import Leave, Replay, clock_text
-from .store import Store
+from .store import MODE, Store
 
 
 class Phase(Enum):
@@ -120,13 +120,26 @@ class Engine:
     def group(self) -> str:
         """Ratings are kept per map family."""
         path = self.lobby.map_path if self.lobby else self._map()
-        return self._group_of(path) if path else ""
+        if not path:
+            return ""
+        base = self._group_of(path)
+        return self._with_mode(base, self.store.last_mode(base))  # the mode is known afterwards
+
+    def _with_mode(self, base: str, mode: str) -> str:
+        custom = self.profile.rating_group.strip().casefold()
+        split = self.config.settings.split_modes and mode and base != custom
+        return f"{base}{MODE}{mode.casefold()}" if split else base
 
     def _group_of(self, path: str) -> str:
         own = {Path(m).name.casefold() for m in self.profile.maps}
         name = path.replace("\\", "/").rsplit("/", 1)[-1]
         custom = self.profile.rating_group.strip().casefold()
         return custom if custom and name.casefold() in own else rating_group(name)
+
+    def _map_info(self, path: str) -> mapinfo.MapInfo:
+        name = path.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+        mine = next((m for m in self.profile.maps if Path(m).name.casefold() == name), None)
+        return mapinfo.cached(Path(mine)) if mine else mapinfo.MapInfo()
 
     def _map(self) -> str:
         maps = self.profile.maps
@@ -450,7 +463,8 @@ class Engine:
             self._enter_lobby(lobby)
         elif self.lobby and lobby.name != self.lobby.name:
             self._enter_lobby(lobby)
-        self.lobby = lobby
+        names = tuple(name for name, _size in self._map_info(lobby.map_path).teams)
+        self.lobby = replace(lobby, map_teams=names)
         self._roster_changed()
 
     def _enter_lobby(self, lobby: Lobby) -> None:
@@ -763,7 +777,8 @@ class Engine:
                 path = self.lobby.map_path.replace("\\", "/").rsplit("/", 1)[-1]
                 self._game_id = self.store.start_game(
                     self.lobby.name, self.lobby.map_name or path, self.group, teams,
-                    {t: self.lobby.team_label(t) for t in teams})
+                    {t: self.lobby.team_label(t) for t in teams},
+                    self._group_of(self.lobby.map_path))
             self.on_log(f"Game started with {len(self.lobby.players)} players")
             me = self.lobby.me
             if (self.hosting and self.lobby.is_host and self.profile.leave_on_load
@@ -814,18 +829,24 @@ class Engine:
         self._apply_suggestion()
         self.on_games()
 
-    def replay_read(self, game_id: int, replay: Replay) -> None:
-        """Add what the replay knows: who left early, and on some maps who won."""
+    def replay_read(self, game_id: int, replay: Replay, fresh: bool = True) -> None:
+        """Add what the replay knows: statistics, who left early, on some maps who won.
+
+        `fresh` is False for an old game: no questions and no messages about that.
+        """
         game = self.store.game(game_id)
         if game is None:
             return
+        self.store.set_details(game_id, replay.mode, replay.stats,
+                               self._with_mode(game.base, replay.mode))
         early = [l for l in replay.early_leavers() if l.name.casefold() != self.self_name.casefold()]
         for leave in early:
             self.store.mark_early(game_id, leave.name)
-            self.on_log(f"{leave.name} left early, at {clock_text(leave.at)} "
-                        f"of {clock_text(replay.length)}")
+            if fresh:
+                self.on_log(f"{leave.name} left early, at {clock_text(leave.at)} "
+                            f"of {clock_text(replay.length)}")
         ask = [l for l in early if not self.store.ban_for(l.name)]
-        if ask:
+        if ask and fresh:
             self.on_early_leavers(ask, replay.length)
         won = {n.casefold() for n in replay.winners()}
         sides = [t for t, members in game.teams.items()
@@ -833,6 +854,12 @@ class Engine:
         if len(sides) == 1 and game.status == "pending":
             self.store.suggest(game_id, sides[0])
             self._apply_suggestion(game_id)
+        elif game.status == "pending" and game.suggested is None:
+            learned = self.store.learned_winner(game_id)
+            if learned:  # only a likely winner, so never applied without asking
+                self.store.suggest(game_id, learned[0])
+                if fresh:
+                    self.on_log(f"{game.labels.get(learned[0])} probably won, going by “{learned[1]}”")
         self.on_games()
 
     def _apply_suggestion(self, game_id: int | None = None) -> None:

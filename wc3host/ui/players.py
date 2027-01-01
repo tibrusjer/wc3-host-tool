@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog
 
 from ..engine import Engine
 from ..protocol import plain, short_name
+from .details import GameDialog
 from .widgets import Table, button, edit_note, hint, notes_text
 
 STATUS = {"running": "In progress", "pending": "Needs a result", "rated": "Rated",
@@ -166,15 +167,18 @@ class PlayersPage(QWidget):
 
     # Games
     def _games_part(self) -> QWidget:
-        self.games = Table(["Recent games", "Map", "Length", "Teams", "Result"])
-        for column, width in enumerate((130, 230, 70, 400)):
+        self.games = Table(["Recent games", "Map", "Mode", "Length", "Teams", "Result"])
+        for column, width in enumerate((120, 180, 90, 65, 420)):
             self.games.setColumnWidth(column, width)
         self.games.itemSelectionChanged.connect(self._game_selected)
+        self.games.itemDoubleClicked.connect(lambda _i: self._details())
         self.winner = QPushButton("Set winner")
         self.menu = QMenu(self.winner)
         self.winner.setMenu(self.menu)
         self.ignore = button("Do not count", self._ignore)
+        self.details = button("Details…", self._details, tip="Statistics the map recorded")
         row = QHBoxLayout()
+        row.addWidget(self.details)
         row.addWidget(self.winner)
         row.addWidget(self.ignore)
         row.addWidget(hint("Ratings change when you confirm who won."), 1)
@@ -195,7 +199,7 @@ class PlayersPage(QWidget):
             elif g.status == "pending" and g.suggested is not None:
                 result = f"{g.labels.get(g.suggested)} won? Confirm"
             length = f"{g.duration / 60:.0f} min" if g.duration is not None else ""
-            rows.append((g.id, [strftime("%d %b %H:%M", localtime(g.started)), plain(g.map), length,
+            rows.append((g.id, [strftime("%d %b %H:%M", localtime(g.started)), plain(g.map), g.mode, length,
                                 teams, result]))
         self.games.fill(rows)
 
@@ -204,6 +208,7 @@ class PlayersPage(QWidget):
         game = self.engine.store.game(game_id) if game_id else None
         usable = game is not None and game.status != "running"
         self.winner.setEnabled(usable)
+        self.details.setEnabled(game is not None)
         self.ignore.setEnabled(usable and game.status != "ignored")
         self.menu.clear()
         if usable:
@@ -212,6 +217,12 @@ class PlayersPage(QWidget):
                 mark = "  (suggested)" if team == game.suggested else ""
                 self.menu.addAction(f"{game.labels.get(team)}: {names}{mark}",
                                     lambda t=team: self._rate(game.id, t))
+
+    def _details(self) -> None:
+        game_id = self.games.selected()
+        game = self.engine.store.game(game_id) if game_id else None
+        if game:
+            GameDialog(game, self).show()
 
     def _rate(self, game_id: int, team: int) -> None:
         self.engine.store.rate(game_id, team)

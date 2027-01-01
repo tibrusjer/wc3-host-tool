@@ -104,6 +104,7 @@ class Lobby:
     map_name: str
     slots: tuple[Slot, ...]
     team_names: dict[int, str] = field(default_factory=dict)
+    map_teams: tuple[str, ...] = ()  # names from the map file
     map_title: str = ""  # the map name with its colour codes
 
     @classmethod
@@ -157,8 +158,11 @@ class Lobby:
         if team == OBSERVER_TEAM:
             return "Observers"
         name = self.team_names.get(team, "")
+        default = f"Team {team + 1}"
         # An unresolved reference into the map's text table is not a name.
-        return name if name and not name.startswith("TRIGSTR_") else f"Team {team + 1}"
+        if name and name != default and not name.startswith("TRIGSTR_"):
+            return name
+        return (self.map_teams[team] if team < len(self.map_teams) else "") or default
 
     def by_name(self, name: str) -> Slot | None:
         key = name.casefold()

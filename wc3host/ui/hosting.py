@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
@@ -8,7 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import maps, protocol
+from .. import mapinfo, maps, protocol
 from ..config import Config, Profile, expand_lobby_name
 from .widgets import button, hint
 
@@ -27,6 +28,8 @@ class Scanner(QThread):
 class HostingPage(QWidget):
     """Edits the active profile. Every change is written at once."""
     changed = Signal()
+    check_online = Signal()
+    news = Signal(str)  # a newer version, told once
 
     def __init__(self, config: Config):
         super().__init__()
@@ -34,6 +37,9 @@ class HostingPage(QWidget):
         self._loading = False
         self._scanner: Scanner | None = None
         self._files: list[maps.MapFile] = []
+        self._online: list[str] = []
+        self._told: set[str] = set()
+        self._manual = False
         self._bound: list[tuple[str, QWidget]] = []
 
         self.profiles = QComboBox()
@@ -75,9 +81,20 @@ class HostingPage(QWidget):
         row = QHBoxLayout()
         row.addWidget(self.count, 1)
         row.addWidget(button("Browse…", self._browse))
-        row.addWidget(button("Rescan", self.scan))
+        row.addWidget(button("Check for updates", self._check_updates,
+                             tip="Look in your maps folder and online for newer versions"))
         layout = QVBoxLayout(box)
+        self.about = hint("")
+        self.newer = QLabel(wordWrap=True)
+        self.switch = button("Switch", self._switch_version)
+        self.update_row = QWidget()
+        line = QHBoxLayout(self.update_row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.addWidget(self.newer, 1)
+        line.addWidget(self.switch)
         layout.addWidget(self.current)
+        layout.addWidget(self.about)
+        layout.addWidget(self.update_row)
         layout.addWidget(self.search)
         layout.addWidget(self.found, 1)
         layout.addWidget(hint("Double-click to host one map. Tick several to take turns."))
@@ -101,8 +118,59 @@ class HostingPage(QWidget):
             self._scanner.wait()
 
     def _scanned(self, files: list) -> None:
-        self._files = files
-        self._filter()
+        if files != self._files:
+            self._files = files
+            self._filter()
+        self.count.setText(f"{len(files)} maps")
+        self._show_update()
+
+    # Newer versions
+    def _check_updates(self) -> None:
+        self._manual = True
+        self.scan()
+        self.check_online.emit()
+
+    def online_maps(self, names: list[str] | None) -> None:
+        """Maps in open lobbies, or None when the list could not be read."""
+        if names is not None:
+            self._online = names
+        self._show_update()
+        if self._manual:
+            self._manual = False
+            self.count.setText("The online list could not be read." if names is None
+                               else "Newer version found" if self._newer() else "No newer version found")
+
+    def _newer(self) -> tuple[str, str, str | None] | None:
+        """(chosen map, newer name, its path or None when it is only online)."""
+        for path in self.config.profile.maps:
+            title = Path(path).stem
+            local = {f.title: str(f.path) for f in sorted(self._files, key=lambda f: not f.cloud_only)}
+            here = maps.newest(title, list(local))
+            there = maps.newest(here or title, [n.rsplit(".", 1)[0] for n in self._online])
+            if there or here:
+                return path, there or here, None if there else local[here]
+        return None
+
+    def _show_update(self) -> None:
+        newer = self._newer()
+        self.update_row.setVisible(newer is not None)
+        if newer is None:
+            return
+        _path, name, local = newer
+        name = name.replace("_", " ")
+        text = (f"<b>{escape(name)}</b> is in your maps folder." if local else
+                f"<b>{escape(name)}</b> is being hosted online. Join a lobby with it once and "
+                "Warcraft III downloads it.")
+        self.newer.setText(text)
+        self.switch.setVisible(local is not None)
+        if name not in self._told:
+            self._told.add(name)
+            self.news.emit(f"Newer map version: {name}")
+
+    def _switch_version(self) -> None:
+        newer = self._newer()
+        if newer and newer[2]:
+            self._set_maps([newer[2] if m == newer[0] else m for m in self.config.profile.maps])
 
     def _filter(self) -> None:
         words = self.search.text().casefold().split()
@@ -129,8 +197,7 @@ class HostingPage(QWidget):
         path, maps_now = item.data(Qt.ItemDataRole.UserRole), self.config.profile.maps
         on = item.checkState() == Qt.CheckState.Checked
         if on != (path in maps_now):
-            self.config.profile.maps = ([*maps_now, path] if on
-                                        else [m for m in maps_now if m != path])
+            self._choose([*maps_now, path] if on else [m for m in maps_now if m != path])
             self._store()  # the list keeps its order, so nothing jumps under the mouse
 
     def _browse(self) -> None:
@@ -140,9 +207,14 @@ class HostingPage(QWidget):
             self._set_maps([str(Path(path))])
 
     def _set_maps(self, paths: list[str]) -> None:
-        self.config.profile.maps = paths
+        self._choose(paths)
         self._filter()
         self._store()
+
+    def _choose(self, paths: list[str]) -> None:
+        players = mapinfo.cached(Path(paths[0])).players if paths else 0
+        if self.config.choose(paths, players):
+            self._show_values()
 
     # Options
     def _options(self) -> QWidget:
@@ -154,9 +226,10 @@ class HostingPage(QWidget):
         form.addRow("Game name", self._text("lobby_name"))
         self.preview = hint("")
         form.addRow("", self.preview)
-        form.addRow("Start the game", self._choice("start_mode", [
+        self.start = self._choice("start_mode", [
             ("When the lobby is full", "full"), ("At a number of players", "players"),
-            ("Only when I say so", "manual")]))
+            ("Only when I say so", "manual")])
+        form.addRow("Start the game", self.start)
         self.players = self._number("start_players", 1, 24)
         form.addRow("Players needed", self.players)
         form.addRow("", self._check("auto_balance", "Balance teams by rating first"))
@@ -270,16 +343,28 @@ class HostingPage(QWidget):
         title = Path(p.maps[0]).stem if p.maps else "Map"
         self.current.setText("Hosting: " + " → ".join(Path(m).stem for m in p.maps) if p.maps
                              else "No map chosen yet")
+        info = mapinfo.cached(Path(p.maps[0])) if p.maps else mapinfo.MapInfo()
+        people = f"{info.players} players" if info.players else ""
+        parts = (info.layout, people, f"by {info.author}" if info.author else "")
+        self.about.setText(" · ".join(filter(None, parts)))
+        self.about.setVisible(any(parts))
+        self.start.setItemText(0, "When the lobby is full" + (f" ({people})" if people else ""))
+        self._show_update()
         self.preview.setText("Shown as: " + expand_lobby_name(p.lobby_name, p.counter, title))
         self.players.setEnabled(p.start_mode == "players")
         self.group.setPlaceholderText(maps.rating_group(title) if p.maps else "")
 
     def load(self) -> None:
         """Show the active profile."""
-        self._loading = True
         self.profiles.clear()
         self.profiles.addItems(sorted(self.config.profiles, key=str.casefold))
         self.profiles.setCurrentText(self.config.settings.active_profile)
+        self._show_values()
+        self._filter()
+        self._derived()
+
+    def _show_values(self) -> None:
+        self._loading = True
         p = self.config.profile
         for name, w in self._bound:
             value = getattr(p, name)
@@ -292,8 +377,6 @@ class HostingPage(QWidget):
             else:
                 w.setCurrentIndex(max(0, w.findData(value)))
         self._loading = False
-        self._filter()
-        self._derived()
 
     def refresh_counter(self) -> None:
         """The engine advances the number after each lobby."""

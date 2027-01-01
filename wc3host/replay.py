@@ -18,6 +18,9 @@ EARLY = 180  # seconds before the end; at the end itself everybody leaves
 # W3MMD, the statistics format shared by many maps: key "val:<n>", then the message.
 _MMD = re.compile(rb"MMD\.Dat\0val:\d+\0([^\0]{1,250})\0")
 
+_CODE = re.compile(r"[A-Z]\d{6}")  # statistics about single units and items
+CLOUD_ONLY = 0x00400000 | 0x00001000
+
 
 def clock_text(seconds: float) -> str:
     return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
@@ -39,6 +42,17 @@ class Replay:
     length: float = 0
     flags: dict[str, str] = field(default_factory=dict)  # name: winner, loser, drawer...
     scores: dict[str, float] = field(default_factory=dict)
+    stats: dict[str, dict[str, float | str]] = field(default_factory=dict)  # by player
+
+    @property
+    def mode(self) -> str:
+        """The game mode, when the map records one and everybody has the same."""
+        for key in dict.fromkeys(k for mine in self.stats.values() for k in mine):
+            if "mode" in key.casefold().split():
+                values = {mine[key] for mine in self.stats.values() if key in mine}
+                value = values.pop()
+                return value if not values and isinstance(value, str) else ""
+        return ""
 
     def winners(self) -> set[str]:
         """Players on the winning side, or nobody when the replay does not say."""
@@ -177,12 +191,27 @@ def _statistics(actions: bytes, replay: Replay) -> None:
             continue
         if words[0] == "FlagP":
             replay.flags[name] = words[2]
-        elif words[0] == "VarP" and words[2] == "score" and len(words) > 4:
-            try:
-                value = float(words[4].strip('"'))
-            except ValueError:
-                continue
-            replay.scores[name] = replay.scores.get(name, 0) + value if words[3] == "+=" else value
+        elif words[0] == "VarP" and len(words) > 4 and not _CODE.search(words[2]):
+            _variable(replay, name, *(w.replace("\\ ", " ") for w in words[2:5]))
+
+
+def _variable(replay: Replay, name: str, key: str, how: str, text: str) -> None:
+    mine = replay.stats.setdefault(name, {})
+    if text.startswith('"'):
+        mine[key] = text.strip('"')
+        return
+    try:
+        value = float(text)
+    except ValueError:
+        return
+    if not abs(value) < 1e8:
+        return  # an object's internal number
+    before = mine.get(key, 0.0)
+    if how in ("+=", "-=") and isinstance(before, float):
+        value = before + value if how == "+=" else before - value
+    mine[key] = value
+    if key == "score":
+        replay.scores[name] = value
 
 
 def find_for(folder: Path, lobby: str, members: set[str], since: float) -> Replay | None:
@@ -194,6 +223,22 @@ def find_for(folder: Path, lobby: str, members: set[str], since: float) -> Repla
             replay = read(path)
         except (OSError, ValueError):
             continue  # still being written, or another format
+        if replay.game == lobby and members & {n.casefold() for n in replay.players}:
+            return replay
+    return None
+
+
+def find_saved(folder: Path, lobby: str, members: set[str], since: float) -> Replay | None:
+    """Like find_for, for an earlier game: among the replays saved in the hours after it began."""
+    for path in folder.glob("*/Replays/Autosaved/Multiplayer/*.w3g"):
+        try:
+            info = path.stat()
+            if (not since < info.st_mtime < since + 4 * 3600
+                    or getattr(info, "st_file_attributes", 0) & CLOUD_ONLY):
+                continue
+            replay = read(path)
+        except (OSError, ValueError):
+            continue
         if replay.game == lobby and members & {n.casefold() for n in replay.players}:
             return replay
     return None

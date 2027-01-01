@@ -45,6 +45,9 @@ class SettingsPage(QWidget):
 
         folders = QGroupBox("Maps")
         form = QFormLayout(folders)
+        form.addRow("", self._check("check_maps", "Look online for newer versions of the maps you host"))
+        form.addRow("", hint("Reads the public list of open lobbies on wc3stats.com. Nothing about you "
+                             "or your maps is sent."))
         self.maps_dir = QLineEdit(s.maps_dir, readOnly=True)
         form.addRow("Maps folder", self._with_button(self.maps_dir, self._pick_maps))
 
@@ -64,6 +67,7 @@ class SettingsPage(QWidget):
         minutes.setMaximumWidth(110)
         minutes.valueChanged.connect(lambda v: self._set("min_game_minutes", v))
         form.addRow("Do not count games shorter than", minutes)
+        form.addRow("", self._check("split_modes", "Separate ratings for each game mode of a map"))
         form.addRow("", self._check("auto_apply_results", "Apply the suggested winner without asking"))
         form.addRow("", hint("Only use this on maps that end with a proper victory or defeat. Leaving "
                              "early looks like a loss."))
