@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 from wc3host.config import Config
 from wc3host.engine import Engine
 from wc3host.store import Store
+from wc3host.ui.leavers import LeaverDialog
 from wc3host.ui.window import MainWindow
 
 
@@ -65,7 +66,7 @@ def test_players_combines_ratings_bans_and_admins(window):
     store.ban("Bad#2", "afk")
     store.add_admin("rated#1")
     page.refresh()
-    rows = {page.people.item(r, 0).text(): page.people.item(r, 4).text()
+    rows = {page.people.item(r, 0).text(): page.people.item(r, 6).text()
             for r in range(page.people.rowCount())}
     assert rows == {"Rated#1": "Admin", "Bad#2": "Banned: afk"}
     page.search.setText("New#33")
@@ -101,3 +102,30 @@ def test_lobby_is_grouped_by_named_and_coloured_teams(window):
     window.engine.handle({"messageType": "MultiplayerGameLeave", "payload": {}})
     window.refresh()
     assert table.rowCount() == 0
+
+
+def test_compact_window_and_back(window):
+    window.engine.connected()
+    lobby(window)
+    window._toggle_compact()
+    assert window.lobby.side.isHidden() and window.tabs.tabBar().isHidden()
+    assert window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    window._toggle_compact()
+    assert not window.lobby.side.isHidden() and not window.tabs.tabBar().isHidden()
+    assert not window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert window.stage.currentWidget() is window.lobby
+
+
+def test_leavers_are_banned_only_after_a_yes(window):
+    from wc3host.replay import Leave
+    leaves = [Leave("First#1", 300, 1, 13), Leave("Second#2", 420, 1, 13)]
+    store = window.engine.store
+    window._ask_about_leavers(leaves, 1200)
+    dialog = window.findChildren(LeaverDialog)[-1]
+    assert not dialog.isModal() and [b.isChecked() for b in dialog.boxes] == [True, False]
+    assert not dialog.ban.isDefault()
+    dialog.reject()
+    assert not store.bans()
+    window._ask_about_leavers(leaves, 1200)
+    window.findChildren(LeaverDialog)[-1].ban.click()
+    assert [(b["name"], b["reason"]) for b in store.bans()] == [("First#1", "left early at 5:00 of 20:00")]

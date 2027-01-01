@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMe
 
 from ..engine import Engine, Phase
 from ..protocol import OBSERVER_TEAM, SLOT_CLOSED, SLOT_OPEN
-from .widgets import Table, button, rich
+from .widgets import Table, button, edit_note, notes_text, rich
 
 
 # Readable on the dark background and far apart for neighbouring teams.
@@ -31,10 +31,10 @@ class LobbyPage(QWidget):
         self.title.setObjectName("title")
         self.detail = QLabel("", textFormat=Qt.TextFormat.RichText)
         self.detail.setObjectName("hint")
-        self.table = Table(["#", "Player", "Rating", "Games", "Region"])
+        self.table = Table(["#", "Player", "Rating", "Played", "Region", "Notes"])
         self.table.setColumnWidth(0, 40)
-        self.table.setColumnWidth(1, 260)
-        for column, width in ((2, 90), (3, 80)):
+        self.table.setColumnWidth(1, 220)
+        for column, width in ((2, 65), (3, 65), (4, 65)):
             self.table.setColumnWidth(column, width)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
@@ -64,7 +64,7 @@ class LobbyPage(QWidget):
         self.input = QLineEdit(placeholderText="Chat, or a command such as .balance")
         self.input.setMaxLength(480)
         self.input.returnPressed.connect(self._say)
-        right = QWidget()
+        right = self.side = QWidget()
         box = QVBoxLayout(right)
         box.setContentsMargins(8, 0, 0, 0)
         box.addWidget(QLabel("Chat"))
@@ -140,14 +140,23 @@ class LobbyPage(QWidget):
     def _cells(self, s, group: str) -> list[str]:
         number = str(s.index + 1)
         if s.status == SLOT_OPEN:
-            return [number, "Open", "", "", ""]
+            return [number, "Open", "", "", "", ""]
         if s.status == SLOT_CLOSED:
-            return [number, "Closed", "", "", ""]
+            return [number, "Closed", "", "", "", ""]
         if s.computer:
-            return [number, s.name or "Computer", "", "", ""]
+            return [number, s.name or "Computer", "", "", "", ""]
         r = self.engine.store.rating(s.name, group)
-        return [number, s.name + ("  (you)" if s.is_self else ""), f"{r.elo:.0f}", str(r.games),
-                s.region.upper()]
+        h = self.engine.store.history(s.name)
+        played = "" if s.is_self else f"{h.games}x" if h.games else "new"
+        return [number, s.name + ("  (you)" if s.is_self else ""), f"{r.elo:.0f}", played,
+                s.region.upper(), notes_text(h)]
+
+    def set_compact(self, on: bool) -> None:
+        self.side.setVisible(not on)
+        self.balance.setVisible(not on)
+        self.close_lobby.setVisible(not on)
+        for column in (3, 4):
+            self.table.setColumnHidden(column, on)
 
     def _menu(self, point) -> None:
         item = self.table.itemAt(point)
@@ -162,6 +171,7 @@ class LobbyPage(QWidget):
         if slot.human:
             name = slot.name
             menu.addAction("Set rating…", lambda: self._set_rating(name))
+            menu.addAction("Note…", lambda: self._note(name))
             if not slot.is_self:
                 menu.addSeparator()
                 menu.addAction("Kick", lambda: e.kick(name, "kicked by the host"))
@@ -179,7 +189,7 @@ class LobbyPage(QWidget):
             for team in sorted({s.team for s in e.lobby.slots
                                 if s.status == SLOT_OPEN and s.team != slot.team}):
                 move.addAction(e.lobby.team_label(team), lambda t=team: self._move(index, t))
-            move.setEnabled(not move.isEmpty())
+            move.setEnabled(not move.isEmpty() and not slot.team_locked)
         else:
             menu.addAction("Open slot", lambda: e.slot_command("OpenSlot", index))
             menu.addAction("Close slot", lambda: e.slot_command("CloseSlot", index))
@@ -200,6 +210,10 @@ class LobbyPage(QWidget):
         if ok:
             self.engine.store.set_elo(name, group, value)
             self.engine.on_ratings()
+
+    def _note(self, name: str) -> None:
+        if edit_note(self, self.engine, name):
+            self.engine.on_lists()
 
     def _ban(self, name: str) -> None:
         reason, ok = QInputDialog.getText(self, "Ban player", f"Reason for banning {name} (optional)")

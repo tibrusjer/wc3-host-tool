@@ -6,7 +6,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import system, webui
+from .. import discord, system, webui
 from ..config import Config
 from .widgets import button, hint
 
@@ -14,6 +14,7 @@ from .widgets import button, hint
 class SettingsPage(QWidget):
     changed = Signal()
     maps_changed = Signal()
+    discord_test = Signal()
 
     def __init__(self, config: Config, demo: bool = False):
         super().__init__()
@@ -67,9 +68,24 @@ class SettingsPage(QWidget):
         form.addRow("", hint("Only use this on maps that end with a proper victory or defeat. Leaving "
                              "early looks like a loss."))
 
+        alerts = QGroupBox("Alerts")
+        form = QFormLayout(alerts)
+        form.addRow("", self._check("alerts", "Sound and Windows notification when the lobby is full, "
+                                              "the game starts or hosting fails"))
+        self.discord = QLineEdit(s.discord_url, placeholderText="https://discord.com/api/webhooks/…")
+        self.discord.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        self.discord.editingFinished.connect(self._discord_changed)
+        row = QHBoxLayout()
+        row.addWidget(self.discord)
+        row.addWidget(button("Send test", self.discord_test.emit))
+        form.addRow("Discord webhook", row)
+        self.discord_state = hint("")
+        form.addRow("", self.discord_state)
+        self._discord_changed()
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(9, 12, 9, 9)
-        for group in (box, folders, chat, results):
+        for group in (box, alerts, chat, results, folders):
             layout.addWidget(group)
         layout.addStretch()
         self.refresh()
@@ -90,6 +106,15 @@ class SettingsPage(QWidget):
     def _set(self, name: str, value) -> None:
         setattr(self.config.settings, name, value)
         self.config.save()
+
+    def _discord_changed(self) -> None:
+        url = self.discord.text().strip()
+        if url != self.config.settings.discord_url:
+            self._set("discord_url", url)
+        self.discord_state.setText(
+            "That is not a Discord webhook address, so nothing is sent." if url and not discord.valid(url)
+            else "Posts when a public lobby opens and when one slot is left: lobby name, map and "
+                 "player count, no player names. Empty: nothing is sent.")
 
     def linked(self) -> bool:
         folder = self.config.settings.install_dir

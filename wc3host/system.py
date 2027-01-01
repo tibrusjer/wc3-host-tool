@@ -10,6 +10,7 @@ from pathlib import Path
 
 if sys.platform == "win32":
     import winreg
+    import winsound
 
 _GAME_KEY = r"Software\Blizzard Entertainment\Warcraft III"
 _LOCAL_FILES = "Allow Local Files"
@@ -54,6 +55,21 @@ def find_maps() -> Path | None:
     folder = Path(os.path.expandvars(documents) if documents else Path.home() / "Documents",
                   "Warcraft III", "Maps")
     return folder if folder.is_dir() else None
+
+
+def find_replays() -> Path | None:
+    """Holds one folder per Battle.net account."""
+    maps = find_maps()
+    folder = maps.parent / "BattleNet" if maps else None
+    return folder if folder and folder.is_dir() else None
+
+
+def play_alert() -> None:
+    if sys.platform == "win32":
+        try:
+            winsound.PlaySound("SystemExclamation", winsound.SND_ALIAS | winsound.SND_ASYNC)
+        except RuntimeError:
+            pass  # no sound device
 
 
 def local_files_allowed() -> bool:

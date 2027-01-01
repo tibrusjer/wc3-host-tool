@@ -97,7 +97,9 @@ def plan(lobby: Lobby, elo: dict[str, float]) -> dict[str, int]:
     if max(capacity) == 1:
         return {}  # free-for-all
     before = {p.name: position[p.team] for p in players}
-    result = split(before, target_sizes(current, capacity), elo)
+    # Players whose team is locked can be swapped but not moved to an empty slot.
+    locked = any(p.team_locked and not p.is_self for p in players)
+    result = split(before, current if locked else target_sizes(current, capacity), elo)
     return {name: teams[i] for name, i in result.items()}
 
 

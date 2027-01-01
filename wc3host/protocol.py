@@ -62,6 +62,7 @@ class Slot:
     color: int = 0
     race: int = 0
     handicap: int = 100
+    team_locked: bool = False
 
     @classmethod
     def parse(cls, raw: dict) -> "Slot":
@@ -79,6 +80,7 @@ class Slot:
             color=_int(raw.get("color"), 0),
             race=_int(raw.get("race"), 0),
             handicap=_int(raw.get("handicap"), 100),
+            team_locked=raw.get("teamChangeEnabled") is False,
         )
 
     @property

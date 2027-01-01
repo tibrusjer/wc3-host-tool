@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS ratings(
 CREATE TABLE IF NOT EXISTS games(
   id INTEGER PRIMARY KEY, started REAL, duration REAL, lobby TEXT, map TEXT, grp TEXT,
   teams TEXT, labels TEXT, suggested INTEGER, winner INTEGER, status TEXT, deltas TEXT);
+CREATE TABLE IF NOT EXISTS seats(
+  game INTEGER, key TEXT, name TEXT, left_early INTEGER DEFAULT 0, PRIMARY KEY(game, key));
+CREATE INDEX IF NOT EXISTS seats_key ON seats(key);
+CREATE TABLE IF NOT EXISTS notes(key TEXT PRIMARY KEY, name TEXT, text TEXT);
 """
 
 
@@ -28,6 +32,14 @@ class Rating:
     games: int = 0
     wins: int = 0
     losses: int = 0
+
+
+@dataclass
+class History:
+    games: int = 0
+    last: float | None = None
+    left_early: int = 0
+    note: str = ""
 
 
 @dataclass
@@ -51,6 +63,10 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        with self.db:  # games recorded before player history existed
+            for row in self.db.execute(
+                    "SELECT id, teams FROM games WHERE id NOT IN (SELECT game FROM seats)").fetchall():
+                self._seat(row["id"], json.loads(row["teams"] or "{}"))
 
     def close(self) -> None:
         self.db.close()
@@ -111,6 +127,35 @@ class Store:
         return self.db.execute("SELECT 1 FROM admins WHERE key=?",
                                (name.casefold(),)).fetchone() is not None
 
+    # History and notes ---------------------------------------------------
+    def _seat(self, game_id: int, teams: dict) -> None:
+        self.db.executemany("INSERT OR IGNORE INTO seats(game,key,name) VALUES(?,?,?)",
+                            [(game_id, n.casefold(), n) for team in teams.values() for n in team])
+
+    def mark_early(self, game_id: int, name: str) -> None:
+        with self.db:
+            self.db.execute("UPDATE seats SET left_early=1 WHERE game=? AND key=?",
+                            (game_id, name.casefold()))
+
+    def set_note(self, name: str, text: str) -> None:
+        with self.db:
+            if text.strip():
+                self.db.execute("INSERT OR REPLACE INTO notes VALUES(?,?,?)",
+                                (name.casefold(), name, text.strip()))
+            else:
+                self.db.execute("DELETE FROM notes WHERE key=?", (name.casefold(),))
+
+    _HISTORY = ("SELECT s.key, max(s.name) name, count(*) games, max(g.started) last, "
+                "sum(s.left_early) early FROM seats s JOIN games g ON g.id=s.game ")
+
+    def history(self, name: str) -> History:
+        key = name.casefold()
+        row = self.db.execute(self._HISTORY + "WHERE s.key=? GROUP BY s.key", (key,)).fetchone()
+        note = self.db.execute("SELECT text FROM notes WHERE key=?", (key,)).fetchone()
+        history = History(row["games"], row["last"], row["early"]) if row else History()
+        history.note = note["text"] if note else ""
+        return history
+
     # Ratings -------------------------------------------------------------
     def rating(self, name: str, group: str) -> Rating:
         row = self.db.execute("SELECT name,elo,games,wins,losses FROM ratings WHERE key=? AND grp=?",
@@ -137,27 +182,34 @@ class Store:
 
     def people(self, group: str) -> list[dict]:
         """Everyone rated in a group, banned or admin, best rating first."""
-        found = {r.name.casefold(): {"name": r.name, "rating": r, "ban": None, "admin": False}
+        found = {r.name.casefold(): {"name": r.name, "rating": r, "ban": None, "admin": False,
+                                     "history": History()}
                  for r in self.leaderboard(group)}
 
         def entry(row):
-            return found.setdefault(row["key"], {"name": row["name"], "rating": None,
-                                                 "ban": None, "admin": False})
+            return found.setdefault(row["key"], {"name": row["name"], "rating": None, "ban": None,
+                                                 "admin": False, "history": History()})
         for row in self.bans():
             entry(row)["ban"] = row["reason"]
         for row in self.admins():
             entry(row)["admin"] = True
+        for row in self.db.execute(self._HISTORY + "GROUP BY s.key"):
+            entry(row)["history"] = History(row["games"], row["last"], row["early"])
+        for row in self.db.execute("SELECT * FROM notes"):
+            entry(row)["history"].note = row["text"]
         return list(found.values())
 
     # Games ---------------------------------------------------------------
     def start_game(self, lobby: str, map_name: str, group: str,
                    teams: dict[int, list[str]], labels: dict[int, str]) -> int:
         with self.db:
-            return self.db.execute(
+            game_id = self.db.execute(
                 "INSERT INTO games(started,lobby,map,grp,teams,labels,status,deltas) "
                 "VALUES(?,?,?,?,?,?,'running','{}')",
                 (time.time(), lobby, map_name, group, json.dumps(teams), json.dumps(labels)),
             ).lastrowid
+            self._seat(game_id, teams)
+        return game_id
 
     def end_game(self, game_id: int, duration: float | None, ignored: bool) -> None:
         with self.db:

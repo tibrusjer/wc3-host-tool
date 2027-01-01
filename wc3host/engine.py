@@ -12,6 +12,7 @@ from . import balance, commands, protocol
 from .config import Config, Profile, expand_lobby_name
 from .maps import rating_group
 from .protocol import Lobby, Slot
+from .replay import Leave, Replay, clock_text
 from .store import Store
 
 
@@ -70,6 +71,11 @@ class Engine:
         self.on_games: Callable[[], None] = lambda: None
         self.on_ratings: Callable[[], None] = lambda: None
         self.on_lists: Callable[[], None] = lambda: None  # bans or admins changed
+
+        self.on_alert: Callable[[str, str], None] = lambda title, text: None
+        self.on_milestone: Callable[[str], None] = lambda kind: None  # "open" or "nearly"
+        self.on_early_leavers: Callable[[list[Leave], float], None] = lambda leaves, length: None
+        self.on_game_over: Callable[[int], None] = lambda game_id: None
 
         self.phase = Phase.OFFLINE
         self.hosting = False
@@ -138,6 +144,7 @@ class Engine:
         self._next_chat = 0.0
         self._balancing: Balancing | None = None
         self._balanced_for: set[str] = set()
+        self._told_full = self._told_nearly = False
         self._observe_tries = 0
         self._observe_at = 0.0
         self._next_announcement = self.clock() + self.profile.announcement_minutes * 60
@@ -178,6 +185,8 @@ class Engine:
         if self.phase is Phase.OFFLINE:
             return
         self.on_log("Warcraft III disconnected")
+        if self.hosting:
+            self.on_alert("Hosting interrupted", "The connection to Warcraft III was lost.")
         self._online = False
         self._resume_game = self.phase is Phase.INGAME
         if not self._resume_game:
@@ -311,6 +320,7 @@ class Engine:
             "MultiplayerGameCreateStarted": self._on_create_started,
             "MultiplayerGameCreateResult": self._on_create_result,
             "GameList": self._on_game_list,
+            "GameListUpdate": self._on_game_list_update,
             "OnNetProviderChanged": self._on_provider,
             "OnNetProviderInitialized": self._on_provider,
             "LoggedOut": self._on_logged_out,
@@ -363,6 +373,12 @@ class Engine:
             self._probes += 1
             self._send("InitializeNetProvider", {})
 
+    def _on_game_list_update(self, _payload: dict) -> None:
+        """Changes to single games are only sent while the online list is open to us."""
+        self._online = True
+        if self.phase is Phase.WAITING and self._probes:
+            self._create()
+
     def _on_provider(self, payload: dict) -> None:
         info = payload.get("message")
         if "providerId" in payload:
@@ -411,6 +427,7 @@ class Engine:
         self.on_log(f"{why} (attempt {self._failures} of {CREATE_ATTEMPTS})")
         if self._failures >= CREATE_ATTEMPTS:
             self.on_log("Giving up. Check the map, the lobby name and your connection.")
+            self.on_alert("Hosting stopped", "Warcraft III did not create the lobby.")
             self.stop_hosting()
         else:
             self._wait_for_menu()
@@ -450,6 +467,7 @@ class Engine:
         if created:
             self.profile.counter += 1
             self.config.save()
+            self.on_milestone("open")
         if self.hosting and lobby.is_host:
             self._arm_from_profile()
 
@@ -464,7 +482,7 @@ class Engine:
         for key, slot in present.items():
             if key not in self._known:
                 if not slot.is_self:
-                    self.on_log(f"{slot.name} joined")
+                    self.on_log(f"{slot.name} joined{self._about(slot.name)}")
                     self._welcome[key] = now + 1.5
         for key in self._known.keys() - present.keys():
             self.on_log(f"{self._known[key]} left")
@@ -483,7 +501,31 @@ class Engine:
         for slot in present.values():
             self._check_entry(slot)
         self._send_kicks()
+        self._check_filling()
         self._balance_step()
+
+    def _about(self, name: str) -> str:
+        """What we know of a player, for the line that says they joined."""
+        h, parts = self.store.history(name), []
+        if h.games:
+            parts.append(f"played {h.games}x, last {time.strftime('%d %b', time.localtime(h.last))}")
+        if h.left_early:
+            parts.append(f"left early {h.left_early}x")
+        if h.note:
+            parts.append(h.note)
+        return f" ({'; '.join(parts)})" if parts else ""
+
+    def _check_filling(self) -> None:
+        lobby = self.lobby
+        if lobby.open_slots:
+            self._told_full = False
+            if lobby.open_slots == 1 and lobby.capacity > 2 and not self._told_nearly:
+                self._told_nearly = True
+                self.on_milestone("nearly")
+        elif len(lobby.players) > 1 and not self._told_full:
+            self._told_full = True
+            self.on_alert("Lobby full", "The game starts soon." if self.auto_start
+                          else "Start the game when you are ready.")
 
     def _check_entry(self, slot: Slot) -> None:
         if slot.is_self or slot.key in self._kicks:
@@ -612,6 +654,8 @@ class Engine:
         self._auto_started = auto
         self._begin_starting()
         self._send("LobbyStart", {})
+        if auto:
+            self.on_alert("Game starting", protocol.plain(self.lobby.name))
 
     def _begin_starting(self) -> None:
         self._balancing, self.start_at = None, None
@@ -740,6 +784,8 @@ class Engine:
             short = not self._game_left and seconds < self.config.settings.min_game_minutes * 60
             self.store.end_game(self._game_id, None if self._game_left else seconds, short)
             self._score_until = self.clock() + SCORE_WINDOW
+            if not self._game_left:
+                self.on_game_over(self._game_id)
             self._apply_suggestion()
         self.on_log("Left the game, it continues without you" if self._game_left
                     else f"Game over after {seconds / 60:.0f} min")
@@ -768,8 +814,29 @@ class Engine:
         self._apply_suggestion()
         self.on_games()
 
-    def _apply_suggestion(self) -> None:
-        game = self.store.game(self._game_id)
+    def replay_read(self, game_id: int, replay: Replay) -> None:
+        """Add what the replay knows: who left early, and on some maps who won."""
+        game = self.store.game(game_id)
+        if game is None:
+            return
+        early = [l for l in replay.early_leavers() if l.name.casefold() != self.self_name.casefold()]
+        for leave in early:
+            self.store.mark_early(game_id, leave.name)
+            self.on_log(f"{leave.name} left early, at {clock_text(leave.at)} "
+                        f"of {clock_text(replay.length)}")
+        ask = [l for l in early if not self.store.ban_for(l.name)]
+        if ask:
+            self.on_early_leavers(ask, replay.length)
+        won = {n.casefold() for n in replay.winners()}
+        sides = [t for t, members in game.teams.items()
+                 if won & {m.casefold() for m in members}]
+        if len(sides) == 1 and game.status == "pending":
+            self.store.suggest(game_id, sides[0])
+            self._apply_suggestion(game_id)
+        self.on_games()
+
+    def _apply_suggestion(self, game_id: int | None = None) -> None:
+        game = self.store.game(game_id or self._game_id)
         if (self.config.settings.auto_apply_results and game.status == "pending"
                 and game.suggested is not None):
             self.store.rate(game.id, game.suggested)

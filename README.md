@@ -33,6 +33,9 @@ To build a single `.exe`: `pip install -r requirements-dev.txt`, then
 - Ban list with import and export, admins, minimum rating or minimum games
 - Map rotation, rehosting, numbered lobby names, welcome and repeated messages
 - A profile per kind of game
+- Player history: how often you played together, who left early, and your own notes
+- After a game, asks whether to ban players who left three minutes or more before the end
+- Sound and Windows notifications, optional Discord messages, and a compact window that stays on top
 
 ## Chat commands
 
@@ -47,7 +50,8 @@ Players can be named by part of their name or by slot number. Admin rights use t
 ## Ratings
 
 Custom maps have no common way to report a winner. The tool records who played on which team, and
-suggests the winner when the game reports whether *you* won. Confirm or correct it in the **Players** tab.
+suggests the winner when the game reports whether *you* won, or when the map writes the
+result to the replay (W3MMD statistics or win and loss codes). Confirm or correct it in the **Players** tab.
 
 ## How it connects
 

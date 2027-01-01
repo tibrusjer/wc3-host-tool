@@ -49,6 +49,8 @@ class Settings:
     player_commands: bool = True
     min_game_minutes: int = 3
     auto_apply_results: bool = False
+    alerts: bool = True
+    discord_url: str = ""
     active_profile: str = "Default"
 
 

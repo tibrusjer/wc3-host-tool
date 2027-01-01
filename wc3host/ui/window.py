@@ -2,18 +2,20 @@ from __future__ import annotations
 
 from time import monotonic
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QStackedWidget, QTabWidget,
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea, QStackedWidget, QSystemTrayIcon, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from .. import system
+from .. import replay, system
 from ..config import Config
+from ..discord import Discord, lobby_message
 from ..engine import Engine, Phase
 from .hosting import HostingPage
+from .leavers import LeaverDialog
 from .lobby import LobbyPage
 from .players import PlayersPage
 from .settings import SettingsPage
-from .widgets import button
+from .widgets import app_icon, button
 
 
 CONNECT_GRACE = 30  # seconds a running game gets to report in
@@ -49,6 +51,9 @@ class MainWindow(QMainWindow):
         self.latest.setObjectName("hint")
         self.launch = button("Launch Warcraft III", self._launch)
         self.view = button("Game setup", self._switch_view)
+        self.small = button("Compact", self._toggle_compact,
+                            tip="A small window that stays on top, with the lobby only")
+        self.compact = False
         self.host = button("Start hosting", self._toggle, primary=True)
         words = QVBoxLayout()
         words.setSpacing(0)
@@ -57,7 +62,7 @@ class MainWindow(QMainWindow):
         top = QHBoxLayout()
         top.addWidget(self.dot)
         top.addLayout(words, 1)
-        for b in (self.view, self.launch, self.host):
+        for b in (self.view, self.launch, self.small, self.host):
             top.addWidget(b)
 
         # One place to host: the setup, replaced by the lobby while there is one.
@@ -74,7 +79,7 @@ class MainWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         for page, title in ((self.stage, "Host"), (self.players, "Players"),
-                            (self.settings, "Settings")):
+                            (self._scrolled(self.settings), "Settings")):
             self.tabs.addTab(page, title)
         center = QWidget()
         layout = QVBoxLayout(center)
@@ -87,7 +92,21 @@ class MainWindow(QMainWindow):
         engine.on_chat = self.lobby.chat
         engine.on_games = self.players.refresh
         engine.on_ratings = self._ratings_changed
-        engine.on_lists = self.players.refresh
+        engine.on_lists = self._ratings_changed
+        engine.on_alert = self._alert
+        engine.on_milestone = self._milestone
+        engine.on_game_over = self._read_replay
+        engine.on_early_leavers = self._ask_about_leavers
+        self.replays = None if demo else system.find_replays()
+        self.discord = Discord(self._log, self)
+        self.settings.discord_test.connect(
+            lambda: self.discord.send(config.settings.discord_url, "WC3 Host Tool is connected."))
+        self.tray = QSystemTrayIcon(app_icon(), self)
+        self.tray.setToolTip("WC3 Host Tool")
+        self.tray.activated.connect(lambda _r: self._to_front())
+        self.tray.messageClicked.connect(self._to_front)
+        self.tray.show()
+        self.setWindowIcon(app_icon())
         self.settings.changed.connect(self._check_link)
         self.settings.maps_changed.connect(self.hosting.scan)
         self.hosting.changed.connect(lambda: self.lobby.refresh(force=True))
@@ -125,17 +144,79 @@ class MainWindow(QMainWindow):
             if offline else e.status())
         color = {Phase.OFFLINE: "#c25b56", Phase.IDLE: "#93a0b4"}.get(e.phase, "#69b36b")
         self.dot.setStyleSheet(f"color: {color}; font-size: 14pt;")
-        self.launch.setVisible(offline and not running)
+        self.launch.setVisible(offline and not running and not self.compact)
         self.host.setText("Stop hosting" if e.hosting else "Start hosting")
         self.host.setEnabled(e.hosting or e.phase is not Phase.OFFLINE)
         active = e.hosting or e.lobby is not None
-        if active != self._active:  # switch once, then respect the host's own choice
+        if active != self._active and not self.compact:  # switch once, then respect the host's own choice
             self._active = active
             self.stage.setCurrentWidget(self.lobby if active else self.hosting)
-        self.view.setVisible(active)
+        self.view.setVisible(active and not self.compact)
         self.view.setText("Game setup" if self.stage.currentWidget() is self.lobby else "Lobby")
         self.lobby.refresh()
         self.hosting.refresh_counter()
+
+    @staticmethod
+    def _scrolled(page: QWidget) -> QScrollArea:
+        area = QScrollArea(widgetResizable=True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setWidget(page)
+        return area
+
+    def _toggle_compact(self) -> None:
+        self.compact = on = not self.compact
+        if on:
+            self._full_size = self.size()
+            self.tabs.setCurrentWidget(self.stage)
+            self.stage.setCurrentWidget(self.lobby)
+        else:
+            self._active = None  # choose the right view again
+        self.tabs.tabBar().setVisible(not on)
+        self.lobby.set_compact(on)
+        self.small.setText("Full view" if on else "Compact")
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on)
+        self.show()  # changing the flag hides the window
+        self.resize(QSize(520, 480) if on else self._full_size)
+        self.refresh()
+
+    def _to_front(self) -> None:
+        self.showNormal() if self.isMinimized() else self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _alert(self, title: str, text: str) -> None:
+        if self.engine.config.settings.alerts:
+            system.play_alert()
+            self.tray.showMessage(title, text, self.tray.icon(), 8000)
+
+    def _ask_about_leavers(self, leaves: list, length: float) -> None:
+        # Not modal: hosting goes on while the question is open.
+        dialog = LeaverDialog(leaves, length, self)
+        dialog.banned.connect(lambda name, reason: self.engine.ban(name, reason, "host"))
+        self._alert("Early leavers", ", ".join(l.name for l in leaves))
+        dialog.show()
+
+    def _milestone(self, kind: str) -> None:
+        lobby, config = self.engine.lobby, self.engine.config
+        if self.demo or not config.settings.discord_url or config.profile.private:
+            return
+        self.discord.send(config.settings.discord_url, lobby_message(kind, lobby))
+
+    def _read_replay(self, game_id: int, attempt: int = 0) -> None:
+        """The game writes the replay a little after the match, so look a few times."""
+        waits = (4, 10, 25)
+        if self.replays is None or attempt == len(waits):
+            return
+
+        def look() -> None:
+            game = self.engine.store.game(game_id)
+            members = {m.casefold() for team in game.teams.values() for m in team}
+            found = replay.find_for(self.replays, game.lobby, members, game.started)
+            if found:
+                self.engine.replay_read(game_id, found)
+            else:
+                self._read_replay(game_id, attempt + 1)
+        QTimer.singleShot(waits[attempt] * 1000, self, look)
 
     def _switch_view(self) -> None:
         showing = self.tabs.currentWidget() is self.stage
@@ -175,5 +256,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self.timer.stop()
+        self.tray.hide()
         self.hosting.finish()
         super().closeEvent(event)

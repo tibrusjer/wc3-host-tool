@@ -9,8 +9,8 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog
                                QMenu, QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from ..engine import Engine
-from ..protocol import short_name
-from .widgets import Table, button, hint
+from ..protocol import plain, short_name
+from .widgets import Table, button, edit_note, hint, notes_text
 
 STATUS = {"running": "In progress", "pending": "Needs a result", "rated": "Rated",
           "ignored": "Not counted"}
@@ -41,21 +41,22 @@ class PlayersPage(QWidget):
         top.addWidget(QLabel("Ratings for"))
         top.addWidget(self.groups)
 
-        self.people = Table(["Player", "Rating", "Wins", "Losses", "Notes"])
-        for column, width in enumerate((260, 80, 70, 70)):
+        self.people = Table(["Player", "Rating", "Wins", "Losses", "Played", "Last game", "Notes"])
+        for column, width in enumerate((240, 70, 60, 65, 65, 100)):
             self.people.setColumnWidth(column, width)
         self.people.itemSelectionChanged.connect(self._person_selected)
         self.people.itemDoubleClicked.connect(lambda _i: self._set_rating())
         self.rating = button("Set rating…", self._set_rating)
         self.ban = button("Ban…", self._toggle_ban)
         self.admin = button("Make admin", self._toggle_admin)
+        self.note = button("Note…", self._edit_note)
         ban_list = QPushButton("Ban list")
         menu = QMenu(ban_list)
         menu.addAction("Import…", self._import)
         menu.addAction("Export…", self._export)
         ban_list.setMenu(menu)
         row = QHBoxLayout()
-        for b in (self.rating, self.ban, self.admin):
+        for b in (self.rating, self.note, self.ban, self.admin):
             row.addWidget(b)
         row.addStretch()
         row.addWidget(ban_list)
@@ -89,9 +90,12 @@ class PlayersPage(QWidget):
             notes = ["Admin"] if p["admin"] else []
             if p["ban"] is not None:
                 notes.append("Banned" + (f": {p['ban']}" if p["ban"] else ""))
-            r = p["rating"]
+            r, h = p["rating"], p["history"]
+            if notes_text(h):
+                notes.append(notes_text(h))
+            last = strftime("%d %b %Y", localtime(h.last)) if h.last else ""
             numbers = [f"{r.elo:.0f}", str(r.wins), str(r.losses)] if r else ["", "", ""]
-            rows.append((p["name"], [p["name"], *numbers, ", ".join(notes)]))
+            rows.append((p["name"], [p["name"], *numbers, str(h.games or ""), last, ", ".join(notes)]))
         self.people.fill(rows)
 
     def _person(self) -> str | None:
@@ -106,6 +110,7 @@ class PlayersPage(QWidget):
         admin = bool(name) and store.is_admin(name)
         self.rating.setEnabled(bool(name and self._group()))
         self.ban.setEnabled(bool(name))
+        self.note.setEnabled(bool(name))
         self.ban.setText("Remove ban" if banned else "Ban…")
         # Admin rights need the full BattleTag
         self.admin.setEnabled(bool(name) and (admin or "#" in name))
@@ -120,6 +125,11 @@ class PlayersPage(QWidget):
         if ok:
             self.engine.store.set_elo(name, group, value)
             self.engine.on_ratings()
+
+    def _edit_note(self) -> None:
+        name = self._person()
+        if name and edit_note(self, self.engine, name):
+            self.engine.on_lists()
 
     def _toggle_ban(self) -> None:
         name = self._person()
@@ -185,7 +195,7 @@ class PlayersPage(QWidget):
             elif g.status == "pending" and g.suggested is not None:
                 result = f"{g.labels.get(g.suggested)} won? Confirm"
             length = f"{g.duration / 60:.0f} min" if g.duration is not None else ""
-            rows.append((g.id, [strftime("%d %b %H:%M", localtime(g.started)), g.map, length,
+            rows.append((g.id, [strftime("%d %b %H:%M", localtime(g.started)), plain(g.map), length,
                                 teams, result]))
         self.games.fill(rows)
 
