@@ -78,3 +78,26 @@ def test_players_combines_ratings_bans_and_admins(window):
     page.people.selectRow(0)
     page._toggle_ban()
     assert not store.bans()
+
+
+def test_lobby_is_grouped_by_named_and_coloured_teams(window):
+    window.engine.connected()
+    window.engine.store.set_elo("A#1", "x", 1700)
+    people = [("Me#1", 0), (None, 1), ("A#1", 0), ("B#1", 1), ("C#1", 24)]
+    window.engine.handle({"messageType": "GameLobbySetup", "payload": {
+        "isHost": True, "lobbyName": "L", "mapData": {"mapPath": "x.w3x"},
+        "teamData": {"teams": [{"team": 0, "name": "|cffff0000Horde|r"}, {"team": 1, "name": "TRIGSTR_004"}]},
+        "players": [{"slot": i, "slotStatus": 2 if n else 0, "slotType": 0, "team": t, "name": n or "",
+                     "isSelf": i == 0} for i, (n, t) in enumerate(people)]}})
+    window.refresh()
+    table = window.lobby.table
+    first = [table.item(r, 0).text() for r in range(table.rowCount())]
+    assert first == ["Horde   2/2   average rating 1600", "1", "3",
+                     "Team 2   1/2   average rating 1500", "2", "4", "Observers", "5"]
+    assert table.columnSpan(0, 0) == table.columnCount() and table.columnSpan(1, 0) == 1
+    colour = lambda r: table.item(r, 0).foreground().color().name()
+    assert colour(0) == colour(1) != colour(3)
+    assert not table.item(0, 0).flags() & Qt.ItemFlag.ItemIsSelectable
+    window.engine.handle({"messageType": "MultiplayerGameLeave", "payload": {}})
+    window.refresh()
+    assert table.rowCount() == 0

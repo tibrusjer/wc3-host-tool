@@ -12,6 +12,16 @@ from ..protocol import OBSERVER_TEAM, SLOT_CLOSED, SLOT_OPEN
 from .widgets import Table, button, rich
 
 
+# Readable on the dark background and far apart for neighbouring teams.
+TEAM_COLOURS = ["#5aa9ff", "#ff7b72", "#5fd08a", "#f2b84b", "#c792ea", "#4fd1d9",
+                "#ff9ac1", "#b5cc5a", "#ffa657", "#9fb4ff", "#7ee0b8", "#d6b38c"]
+OBSERVER_COLOUR = "#93a0b4"
+
+
+def team_colour(team: int) -> str:
+    return OBSERVER_COLOUR if team == OBSERVER_TEAM else TEAM_COLOURS[team % len(TEAM_COLOURS)]
+
+
 class LobbyPage(QWidget):
     def __init__(self, engine: Engine):
         super().__init__()
@@ -21,10 +31,10 @@ class LobbyPage(QWidget):
         self.title.setObjectName("title")
         self.detail = QLabel("", textFormat=Qt.TextFormat.RichText)
         self.detail.setObjectName("hint")
-        self.table = Table(["#", "Player", "Team", "Rating", "Games", "Region"])
+        self.table = Table(["#", "Player", "Rating", "Games", "Region"])
         self.table.setColumnWidth(0, 40)
-        self.table.setColumnWidth(1, 210)
-        for column, width in ((2, 120), (3, 75), (4, 70)):
+        self.table.setColumnWidth(1, 260)
+        for column, width in ((2, 90), (3, 80)):
             self.table.setColumnWidth(column, width)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
@@ -104,27 +114,40 @@ class LobbyPage(QWidget):
             self.table.fill([])
             return
         self.title.setText(rich(lobby.name))
-        gap = "&nbsp;&nbsp; · &nbsp;&nbsp;"
-        self.detail.setText(gap.join((
-            rich(lobby.map_title), f"{len(lobby.players)}/{lobby.capacity} players",
-            escape(e.team_summary()))))
-        group, rows = e.group, []
-        for s in sorted(lobby.slots, key=lambda s: (s.team, s.index)):
-            if s.is_observer and not s.human:
-                continue
-            cells = [str(s.index + 1), "", lobby.team_label(s.team), "", "", ""]
-            if s.status == SLOT_OPEN:
-                cells[1] = "Open"
-            elif s.status == SLOT_CLOSED:
-                cells[1] = "Closed"
-            elif s.computer:
-                cells[1] = s.name or "Computer"
-            else:
-                r = e.store.rating(s.name, group)
-                cells[1] = s.name + ("  (you)" if s.is_self else "")
-                cells[3:] = [f"{r.elo:.0f}", str(r.games), s.region.upper()]
-            rows.append((s.index, cells))
-        self.table.fill(rows)
+        self.detail.setText(f"{rich(lobby.map_title)}&nbsp;&nbsp; · &nbsp;&nbsp;"
+                            f"{len(lobby.players)}/{lobby.capacity} players")
+        group, rows, colours = e.group, [], {}
+        teams: dict[int, list] = {}
+        for s in lobby.slots:
+            if s.human or not s.is_observer:
+                teams.setdefault(OBSERVER_TEAM if s.is_observer else s.team, []).append(s)
+        for team, slots in sorted(teams.items()):
+            elo = [e.store.rating(s.name, group).elo for s in slots if s.human]
+            heading = lobby.team_label(team)
+            if team != OBSERVER_TEAM:
+                taken = sum(s.human or s.computer for s in slots)
+                size = taken + sum(s.status == SLOT_OPEN for s in slots)
+                heading += f"   {taken}/{size}"
+                if elo:
+                    heading += f"   average rating {sum(elo) / len(elo):.0f}"
+            colours[len(rows)] = team_colour(team)
+            rows.append((None, [heading]))
+            for s in sorted(slots, key=lambda s: s.index):
+                colours[len(rows)] = team_colour(team)
+                rows.append((s.index, self._cells(s, group)))
+        self.table.fill(rows, colours)
+
+    def _cells(self, s, group: str) -> list[str]:
+        number = str(s.index + 1)
+        if s.status == SLOT_OPEN:
+            return [number, "Open", "", "", ""]
+        if s.status == SLOT_CLOSED:
+            return [number, "Closed", "", "", ""]
+        if s.computer:
+            return [number, s.name or "Computer", "", "", ""]
+        r = self.engine.store.rating(s.name, group)
+        return [number, s.name + ("  (you)" if s.is_self else ""), f"{r.elo:.0f}", str(r.games),
+                s.region.upper()]
 
     def _menu(self, point) -> None:
         item = self.table.itemAt(point)

@@ -4,6 +4,7 @@ from __future__ import annotations
 from html import escape
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QTableWidget, QTableWidgetItem
 
 from ..protocol import coloured
@@ -49,14 +50,33 @@ class Table(QTableWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.horizontalHeader().setHighlightSections(False)
 
-    def fill(self, rows: list[tuple[object, list[str]]]) -> None:
+    def heading(self, row: int, text: str, colour: str) -> None:
+        """A full-width line that starts a group and cannot be selected."""
+        item = QTableWidgetItem(text)
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        item.setForeground(QColor(colour))
+        font = self.font()
+        font.setBold(True)
+        item.setFont(font)
+        self.setItem(row, 0, item)
+        self.setSpan(row, 0, 1, self.columnCount())
+
+    def fill(self, rows: list[tuple[object, list[str]]], colours: dict[int, str] | None = None) -> None:
+        """Rows of (data, cells). A row with a single cell is a heading. `colours` are per row."""
+        colours = colours or {}
         kept = self.selected()
         self.blockSignals(True)
         self.clearSelection()
+        self.clearSpans()
         self.setRowCount(len(rows))
         for r, (data, cells) in enumerate(rows):
+            if len(cells) == 1 < self.columnCount():
+                self.heading(r, cells[0], colours.get(r, "#d9dee7"))
+                continue
             for c, text in enumerate(cells):
                 item = QTableWidgetItem(text)
+                if c == 0 and r in colours:
+                    item.setForeground(QColor(colours[r]))
                 if c == 0:
                     item.setData(Qt.ItemDataRole.UserRole, data)
                 self.setItem(r, c, item)

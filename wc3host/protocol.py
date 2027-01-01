@@ -154,7 +154,9 @@ class Lobby:
     def team_label(self, team: int) -> str:
         if team == OBSERVER_TEAM:
             return "Observers"
-        return self.team_names.get(team) or f"Team {team + 1}"
+        name = self.team_names.get(team, "")
+        # An unresolved reference into the map's text table is not a name.
+        return name if name and not name.startswith("TRIGSTR_") else f"Team {team + 1}"
 
     def by_name(self, name: str) -> Slot | None:
         key = name.casefold()

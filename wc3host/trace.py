@@ -39,7 +39,11 @@ class Trace:
     def received(self, message: dict) -> None:
         kind, payload = str(message.get("messageType")), message.get("payload")
         detail = ""
-        if kind in DETAILED:
+        if kind == "GameLobbySetup" and isinstance(payload, dict):
+            # The essentials first: long rosters are cut off.
+            first = {k: payload.get(k) for k in ("isHost", "maxTeams", "teamData")}
+            detail = json.dumps({**first, **payload}, ensure_ascii=False)[:6000]
+        elif kind in DETAILED:
             detail = json.dumps(payload, ensure_ascii=False)[:3000]
         elif kind == "GameList" and isinstance(payload, dict):
             games = payload.get("games") or []
