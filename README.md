@@ -1,4 +1,4 @@
-# WC3 Host Tool
+# <img src="assets/icon.png" width="40" alt=""> WC3 Host Tool
 
 A Windows program that helps you host custom games in **Warcraft III: Reforged**, on any map.
 
@@ -118,7 +118,7 @@ python -m venv .venv
 |---|---|
 | Try it with a simulated game | `.venv\Scripts\python main.py --demo` |
 | Run the tests | `.venv\Scripts\python -m pytest` |
-| Build the .exe | `.venv\Scripts\pyinstaller --onefile --windowed --name WC3HostTool main.py` |
+| Build the .exe | `.venv\Scripts\pyinstaller --onefile --windowed --name WC3HostTool --icon assets/icon.ico main.py` |
 
 ## Credits and licence
 

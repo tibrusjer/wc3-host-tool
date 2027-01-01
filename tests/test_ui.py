@@ -179,3 +179,17 @@ def test_lobbies_can_be_numbered_with_one_click(window):
     assert page.preview.text().endswith("Mixed #3") and page.next_number.value() == 3
     page.number.setChecked(False)
     assert p.lobby_name == "Direct Strike ♡ Mixed" and page.next_number.isHidden()
+
+
+def test_the_icon_file_matches_the_drawn_icon(window):
+    from pathlib import Path
+    from PySide6.QtGui import QImage
+    from wc3host.ui import icon
+    data = (Path(__file__).parent.parent / "assets" / "icon.ico").read_bytes()
+    assert data[:6] == bytes((0, 0, 1, 0, len(icon.SIZES), 0))
+    for i, size in enumerate(icon.SIZES):
+        length, at = (int.from_bytes(data[6 + 16 * i + n:][:4], "little") for n in (8, 12))
+        picture = QImage.fromData(data[at:at + length], "PNG")
+        assert picture.size() == icon.draw(size).size() and picture == icon.draw(size)
+        assert picture.pixelColor(0, 0).alpha() == 0
+    assert not window.windowIcon().isNull()

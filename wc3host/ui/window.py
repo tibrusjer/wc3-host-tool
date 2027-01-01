@@ -18,7 +18,8 @@ from .leavers import LeaverDialog
 from .lobby import LobbyPage
 from .players import PlayersPage
 from .settings import SettingsPage
-from .widgets import app_icon, button
+from .icon import app_icon
+from .widgets import button
 
 
 MAP_CHECK = 20 * 60  # seconds between looks for newer map versions

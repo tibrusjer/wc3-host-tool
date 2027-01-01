@@ -4,7 +4,7 @@ from __future__ import annotations
 from html import escape
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView, QInputDialog, QLabel, QPushButton, QTableWidget, QTableWidgetItem
 
 from ..protocol import coloured
@@ -14,24 +14,6 @@ def rich(text: str) -> str:
     """HTML for a text with Warcraft colour codes. Everything else is escaped."""
     return "".join(f'<span style="color:#{colour}">{escape(piece)}</span>' if colour
                    else escape(piece) for colour, piece in coloured(text))
-
-
-def app_icon() -> QIcon:
-    """A gold shield-like badge, drawn so that no image file is needed."""
-    pixmap = QPixmap(64, 64)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setBrush(QColor("#14181f"))
-    painter.setPen(QPen(QColor("#d3a542"), 5))
-    painter.drawRoundedRect(5, 5, 54, 54, 12, 12)
-    font = painter.font()
-    font.setPixelSize(36)
-    font.setBold(True)
-    painter.setFont(font)
-    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "H")
-    painter.end()
-    return QIcon(pixmap)
 
 
 def button(text: str, slot, primary: bool = False, tip: str = "") -> QPushButton:
