@@ -30,13 +30,13 @@ def anonymous(log: str) -> str:
     numbers: dict[str, int] = {}
 
     def swap(found: re.Match) -> str:
-        key, value, _end, colon = found.groups()
+        key, value, end, colon = found.groups()
         if colon:  # a key whose value is not a text
             return found[0] if re.fullmatch(r"\w+", value) else f'"?"{colon}'
         start = f'"{key}": ' if key else ""
         if not value or key in _KEPT:
             return f'{start}"{value}"'
-        if key in _FILES:
+        if key in _FILES and end == '"':  # of a path that was cut off, the end may be a user name
             return f'{start}"{PureWindowsPath(value.replace(chr(92) * 2, chr(92))).name}"'
         return f'{start}"Name {numbers.setdefault(value, len(numbers) + 1)}"'
 

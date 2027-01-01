@@ -190,6 +190,10 @@ def test_the_icon_file_matches_the_drawn_icon(window):
     for i, size in enumerate(icon.SIZES):
         length, at = (int.from_bytes(data[6 + 16 * i + n:][:4], "little") for n in (8, 12))
         picture = QImage.fromData(data[at:at + length], "PNG")
-        assert picture.size() == icon.draw(size).size() and picture == icon.draw(size)
+        drawn = icon.draw(size)
+        assert picture.size() == drawn.size()
+        # processors round colours slightly differently
+        pairs = zip(bytes(picture.convertToFormat(drawn.format()).constBits()), bytes(drawn.constBits()))
+        assert sum(abs(a - b) > 8 for a, b in pairs) <= size * size * 4 // 100
         assert picture.pixelColor(0, 0).alpha() == 0
     assert not window.windowIcon().isNull()

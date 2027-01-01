@@ -136,3 +136,11 @@ def test_maps_in_a_zip(tmp_path):
         downloads.add_all(pack("bad.zip", {"fake.w3x": b"<html>"}), mine)
     assert {p.name for p in (mine / "Download").iterdir()} == {"Fun 1.w3x", "b_2.w3x"}
     assert (mine / "Download" / "Fun 1.w3x").read_bytes() == good and not (tmp_path / "evil").exists()
+
+
+def test_a_line_cut_anywhere_names_nobody():
+    line = (r'20:00:01 > CreateLobby {"filename": "C:\\Users\\Secret\\Maps\\Fun 1.w3x", "gameName": "Secret", '
+            r'"mapPath": "D:\\Secret\\Fun 1.w3x", "players": [{"name": "Secret#1"}]}')
+    assert report.anonymous(line).count('"Fun 1.w3x"') == 2
+    for end in range(len(line)):
+        assert "Se" not in report.anonymous(line[:end]).replace("Settings", ""), line[:end]
