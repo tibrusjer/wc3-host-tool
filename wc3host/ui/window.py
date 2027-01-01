@@ -3,7 +3,7 @@ from __future__ import annotations
 from time import monotonic
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QTabWidget,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QStackedWidget, QTabWidget,
                                QVBoxLayout, QWidget)
 
 from .. import system
@@ -11,7 +11,7 @@ from ..config import Config
 from ..engine import Engine, Phase
 from .hosting import HostingPage
 from .lobby import LobbyPage
-from .records import AccessPage, RatingsPage, ResultsPage
+from .players import PlayersPage
 from .settings import SettingsPage
 from .widgets import button
 
@@ -39,22 +39,32 @@ class MainWindow(QMainWindow):
 
         self.lobby = LobbyPage(engine)
         self.hosting = HostingPage(config)
-        self.results = ResultsPage(engine)
-        self.ratings = RatingsPage(engine)
-        self.access = AccessPage(engine)
+        self.players = PlayersPage(engine)
         self.settings = SettingsPage(config, demo)
 
         self.dot = QLabel("●")
         self.status = QLabel()
         self.status.setObjectName("title")
+        self.latest = QLabel()  # newest activity, also readable without a lobby
+        self.latest.setObjectName("hint")
         self.launch = button("Launch Warcraft III", self._launch)
+        self.view = button("Game setup", self._switch_view)
         self.host = button("Start hosting", self._toggle, primary=True)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        words.addWidget(self.status)
+        words.addWidget(self.latest)
         top = QHBoxLayout()
         top.addWidget(self.dot)
-        top.addWidget(self.status)
-        top.addStretch()
-        top.addWidget(self.launch)
-        top.addWidget(self.host)
+        top.addLayout(words, 1)
+        for b in (self.view, self.launch, self.host):
+            top.addWidget(b)
+
+        # One place to host: the setup, replaced by the lobby while there is one.
+        self.stage = QStackedWidget()
+        self.stage.addWidget(self.hosting)
+        self.stage.addWidget(self.lobby)
+        self._active = False
 
         self.banner = QFrame(objectName="banner")
         row = QHBoxLayout(self.banner)
@@ -63,9 +73,8 @@ class MainWindow(QMainWindow):
         row.addWidget(button("Install link", self.settings.install))
 
         self.tabs = QTabWidget()
-        for page, title in ((self.lobby, "Lobby"), (self.hosting, "Hosting"),
-                            (self.results, "Results"), (self.ratings, "Ratings"),
-                            (self.access, "Bans and admins"), (self.settings, "Settings")):
+        for page, title in ((self.stage, "Host"), (self.players, "Players"),
+                            (self.settings, "Settings")):
             self.tabs.addTab(page, title)
         center = QWidget()
         layout = QVBoxLayout(center)
@@ -74,11 +83,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.tabs, 1)
         self.setCentralWidget(center)
 
-        engine.on_log = self.lobby.log
+        engine.on_log = self._log
         engine.on_chat = self.lobby.chat
-        engine.on_games = self.results.refresh
+        engine.on_games = self.players.refresh
         engine.on_ratings = self._ratings_changed
-        engine.on_lists = self.access.refresh
+        engine.on_lists = self.players.refresh
         self.settings.changed.connect(self._check_link)
         self.settings.maps_changed.connect(self.hosting.scan)
         self.hosting.changed.connect(lambda: self.lobby.refresh(force=True))
@@ -119,11 +128,29 @@ class MainWindow(QMainWindow):
         self.launch.setVisible(offline and not running)
         self.host.setText("Stop hosting" if e.hosting else "Start hosting")
         self.host.setEnabled(e.hosting or e.phase is not Phase.OFFLINE)
+        active = e.hosting or e.lobby is not None
+        if active != self._active:  # switch once, then respect the host's own choice
+            self._active = active
+            self.stage.setCurrentWidget(self.lobby if active else self.hosting)
+        self.view.setVisible(active)
+        self.view.setText("Game setup" if self.stage.currentWidget() is self.lobby else "Lobby")
         self.lobby.refresh()
         self.hosting.refresh_counter()
 
+    def _switch_view(self) -> None:
+        showing = self.tabs.currentWidget() is self.stage
+        self.tabs.setCurrentWidget(self.stage)
+        if showing:
+            self.stage.setCurrentWidget(
+                self.hosting if self.stage.currentWidget() is self.lobby else self.lobby)
+        self.refresh()
+
+    def _log(self, text: str) -> None:
+        self.latest.setText(text)
+        self.lobby.log(text)
+
     def _ratings_changed(self) -> None:
-        self.ratings.refresh()
+        self.players.refresh()
         self.lobby.refresh(force=True)
 
     def _check_link(self) -> None:
@@ -138,7 +165,7 @@ class MainWindow(QMainWindow):
             if problem:
                 QMessageBox.information(self, "Start hosting", problem)
             else:
-                self.tabs.setCurrentWidget(self.lobby)
+                self.tabs.setCurrentWidget(self.stage)
         self.refresh()
 
     def _launch(self) -> None:

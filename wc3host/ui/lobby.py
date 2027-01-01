@@ -57,7 +57,7 @@ class LobbyPage(QWidget):
         right = QWidget()
         box = QVBoxLayout(right)
         box.setContentsMargins(8, 0, 0, 0)
-        box.addWidget(QLabel("Chat and activity"))
+        box.addWidget(QLabel("Chat"))
         box.addWidget(self.feed, 1)
         box.addWidget(self.input)
 
@@ -100,8 +100,7 @@ class LobbyPage(QWidget):
         self._shown = lobby
         if lobby is None:
             self.title.setText("No lobby")
-            self.detail.setText("Open the Hosting tab to choose a map, or host a game in Warcraft III "
-                                "and it will show up here.")
+            self.detail.setText("")
             self.table.fill([])
             return
         self.title.setText(lobby.name)

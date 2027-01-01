@@ -12,7 +12,7 @@ fills in the routine work (welcome, bans, balance, start) and opens the next lob
 
 1. Click **Install link** once, then restart Warcraft III.
 2. Sign in to Battle.net and wait until the status says *Connected*.
-3. In **Hosting**, choose a map and press **Start hosting**.
+3. In **Host**, double-click a map and press **Start hosting**.
 
 The tool and the game can be started in any order. If Warcraft III was already running when the link
 was installed, the tool asks you to restart the game.
@@ -47,7 +47,7 @@ Players can be named by part of their name or by slot number. Admin rights use t
 ## Ratings
 
 Custom maps have no common way to report a winner. The tool records who played on which team, and
-suggests the winner when the game reports whether *you* won. Confirm or correct it under **Results**.
+suggests the winner when the game reports whether *you* won. Confirm or correct it in the **Players** tab.
 
 ## How it connects
 

@@ -135,6 +135,20 @@ class Store:
         return [Rating(*r) for r in self.db.execute(
             "SELECT name,elo,games,wins,losses FROM ratings WHERE grp=? ORDER BY elo DESC", (group,))]
 
+    def people(self, group: str) -> list[dict]:
+        """Everyone rated in a group, banned or admin, best rating first."""
+        found = {r.name.casefold(): {"name": r.name, "rating": r, "ban": None, "admin": False}
+                 for r in self.leaderboard(group)}
+
+        def entry(row):
+            return found.setdefault(row["key"], {"name": row["name"], "rating": None,
+                                                 "ban": None, "admin": False})
+        for row in self.bans():
+            entry(row)["ban"] = row["reason"]
+        for row in self.admins():
+            entry(row)["admin"] = True
+        return list(found.values())
+
     # Games ---------------------------------------------------------------
     def start_game(self, lobby: str, map_name: str, group: str,
                    teams: dict[int, list[str]], labels: dict[int, str]) -> int:

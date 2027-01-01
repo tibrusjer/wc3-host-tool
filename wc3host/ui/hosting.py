@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+                               QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import maps, protocol
 from ..config import Config, Profile, expand_lobby_name
@@ -39,12 +39,16 @@ class HostingPage(QWidget):
         self.profiles = QComboBox()
         self.profiles.setMinimumWidth(200)
         self.profiles.activated.connect(lambda _i: self._switch(self.profiles.currentText()))
+        manage = QPushButton("Edit")
+        menu = QMenu(manage)
+        menu.addAction("New…", self._new)
+        menu.addAction("Copy…", lambda: self._new(copy=True))
+        menu.addAction("Delete", self._delete)
+        manage.setMenu(menu)
         bar = QHBoxLayout()
         bar.addWidget(QLabel("Profile"))
         bar.addWidget(self.profiles)
-        for b in (button("New…", self._new), button("Copy…", lambda: self._new(copy=True)),
-                  button("Delete", self._delete)):
-            bar.addWidget(b)
+        bar.addWidget(manage)
         bar.addStretch()
 
         columns = QHBoxLayout()
@@ -58,28 +62,26 @@ class HostingPage(QWidget):
 
     # Maps
     def _map_box(self) -> QWidget:
-        box = QGroupBox("Maps")
+        box = QGroupBox("Map")
         self.search = QLineEdit(placeholderText="Search your maps", clearButtonEnabled=True)
         self.search.textChanged.connect(self._filter)
         self.found = QListWidget()
-        self.found.itemDoubleClicked.connect(lambda _i: self._add())
+        self.found.itemChanged.connect(self._ticked)
+        self.found.itemDoubleClicked.connect(
+            lambda item: self._set_maps([item.data(Qt.ItemDataRole.UserRole)]))
+        self.current = QLabel()
+        self.current.setWordWrap(True)
         self.count = hint("")
-        self.chosen = QListWidget()
-        self.chosen.setMaximumHeight(130)
-        self.chosen.itemDoubleClicked.connect(lambda _i: self._remove())
         row = QHBoxLayout()
-        row.addWidget(button("Use this map", self._use, primary=True))
-        row.addWidget(button("Add to rotation", self._add))
+        row.addWidget(self.count, 1)
         row.addWidget(button("Browse…", self._browse))
-        row.addStretch()
         row.addWidget(button("Rescan", self.scan))
         layout = QVBoxLayout(box)
+        layout.addWidget(self.current)
         layout.addWidget(self.search)
         layout.addWidget(self.found, 1)
-        layout.addWidget(self.count)
+        layout.addWidget(hint("Double-click to host one map. Tick several to take turns."))
         layout.addLayout(row)
-        layout.addWidget(QLabel("Hosted maps, in rotation (double-click to remove)"))
-        layout.addWidget(self.chosen)
         return box
 
     def scan(self) -> None:
@@ -104,52 +106,43 @@ class HostingPage(QWidget):
 
     def _filter(self) -> None:
         words = self.search.text().casefold().split()
-        base = self.config.settings.maps_dir
+        base, chosen = self.config.settings.maps_dir, self.config.profile.maps
+        known = {str(f.path) for f in self._files}
         shown = [f for f in self._files
                  if all(w in str(f.path)[len(base):].casefold() for w in words)]
+        shown.sort(key=lambda f: str(f.path) not in chosen)  # chosen maps first
+        rows = [] if words else [(m, Path(m).stem, m) for m in chosen if m not in known]
+        rows += [(str(f.path), f.title + ("   (online only)" if f.cloud_only else ""),
+                  f"{f.path}\n{f.size / 1e6:.1f} MB") for f in shown[:1500]]
+        self.found.blockSignals(True)
         self.found.clear()
-        for f in shown[:1500]:
-            item = QListWidgetItem(f.title + ("   (online only)" if f.cloud_only else ""))
-            item.setData(Qt.ItemDataRole.UserRole, str(f.path))
-            item.setToolTip(f"{f.path}\n{f.size / 1e6:.1f} MB")
+        for path, title, tip in rows:
+            item = QListWidgetItem(title)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            item.setToolTip(tip)
+            item.setCheckState(Qt.CheckState.Checked if path in chosen else Qt.CheckState.Unchecked)
             self.found.addItem(item)
+        self.found.blockSignals(False)
         self.count.setText(f"{len(shown)} of {len(self._files)} maps")
 
-    def _selected(self) -> str | None:
-        item = self.found.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
-
-    def _use(self) -> None:
-        if self._selected():
-            self._set_maps([self._selected()])
-
-    def _add(self) -> None:
-        path = self._selected()
-        if path and path not in self.config.profile.maps:
-            self._set_maps([*self.config.profile.maps, path])
+    def _ticked(self, item: QListWidgetItem) -> None:
+        path, maps_now = item.data(Qt.ItemDataRole.UserRole), self.config.profile.maps
+        on = item.checkState() == Qt.CheckState.Checked
+        if on != (path in maps_now):
+            self.config.profile.maps = ([*maps_now, path] if on
+                                        else [m for m in maps_now if m != path])
+            self._store()  # the list keeps its order, so nothing jumps under the mouse
 
     def _browse(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Choose a map", self.config.settings.maps_dir,
                                               "Warcraft III maps (*.w3x *.w3m)")
         if path:
-            self._set_maps([*self.config.profile.maps, str(Path(path))])
-
-    def _remove(self) -> None:
-        row = self.chosen.currentRow()
-        if row >= 0:
-            self._set_maps([m for i, m in enumerate(self.config.profile.maps) if i != row])
+            self._set_maps([str(Path(path))])
 
     def _set_maps(self, paths: list[str]) -> None:
         self.config.profile.maps = paths
-        self._show_maps()
+        self._filter()
         self._store()
-
-    def _show_maps(self) -> None:
-        self.chosen.clear()
-        for path in self.config.profile.maps:
-            item = QListWidgetItem(Path(path).stem)
-            item.setToolTip(path)
-            self.chosen.addItem(item)
 
     # Options
     def _options(self) -> QWidget:
@@ -157,23 +150,36 @@ class HostingPage(QWidget):
         layout = QVBoxLayout(inner)
         layout.setContentsMargins(0, 0, 6, 0)
 
-        form = self._group(layout, "Lobby")
+        form = self._group(layout, "Game")
         form.addRow("Game name", self._text("lobby_name"))
         self.preview = hint("")
         form.addRow("", self.preview)
-        form.addRow("Next number {n}", self._number("counter", 1, 999999))
-        form.addRow("Password", self._text("password"))
-        form.addRow("", self._check("private", "Private game"))
-
-        form = self._group(layout, "Start")
         form.addRow("Start the game", self._choice("start_mode", [
             ("When the lobby is full", "full"), ("At a number of players", "players"),
             ("Only when I say so", "manual")]))
         self.players = self._number("start_players", 1, 24)
         form.addRow("Players needed", self.players)
-        form.addRow("Countdown before start", self._number("start_delay", 3, 300, " s"))
         form.addRow("", self._check("auto_balance", "Balance teams by rating first"))
         form.addRow("", self._check("rehost", "Host the next lobby after each game"))
+        form.addRow("", self._check("private", "Private game"))
+
+        outer = layout
+        self.more = QPushButton("More options")
+        self.more.setCheckable(True)
+        advanced = QWidget()
+        advanced.hide()
+        self.more.toggled.connect(advanced.setVisible)
+        self.more.toggled.connect(
+            lambda on: self.more.setText("Fewer options" if on else "More options"))
+        outer.addWidget(self.more, 0, Qt.AlignmentFlag.AlignLeft)
+        outer.addWidget(advanced)
+        layout = QVBoxLayout(advanced)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        form = self._group(layout, "Lobby")
+        form.addRow("Next number {n}", self._number("counter", 1, 999999))
+        form.addRow("Password", self._text("password"))
+        form.addRow("Countdown before start", self._number("start_delay", 3, 300, " s"))
         form.addRow("Wait before the next lobby", self._number("rehost_delay", 0, 600, " s"))
 
         form = self._group(layout, "Your seat")
@@ -205,7 +211,7 @@ class HostingPage(QWidget):
                             ("shared_control", "Full shared unit control"),
                             ("random_races", "Random races"), ("random_hero", "Random hero")):
             form.addRow("", self._check(name, label))
-        layout.addStretch()
+        outer.addStretch()
 
         area = QScrollArea(widgetResizable=True)
         area.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -262,6 +268,8 @@ class HostingPage(QWidget):
     def _derived(self) -> None:
         p = self.config.profile
         title = Path(p.maps[0]).stem if p.maps else "Map"
+        self.current.setText("Hosting: " + " → ".join(Path(m).stem for m in p.maps) if p.maps
+                             else "No map chosen yet")
         self.preview.setText("Shown as: " + expand_lobby_name(p.lobby_name, p.counter, title))
         self.players.setEnabled(p.start_mode == "players")
         self.group.setPlaceholderText(maps.rating_group(title) if p.maps else "")
@@ -284,7 +292,7 @@ class HostingPage(QWidget):
             else:
                 w.setCurrentIndex(max(0, w.findData(value)))
         self._loading = False
-        self._show_maps()
+        self._filter()
         self._derived()
 
     def refresh_counter(self) -> None:

@@ -68,6 +68,7 @@ class SettingsPage(QWidget):
                              "early looks like a loss."))
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(9, 12, 9, 9)
         for group in (box, folders, chat, results):
             layout.addWidget(group)
         layout.addStretch()
