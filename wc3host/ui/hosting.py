@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
                                QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QStyledItemDelegate,
                                QVBoxLayout, QWidget)
 
-from .. import mapinfo, maps, protocol
+from .. import autopick, mapinfo, maps, protocol
 from ..config import Config, Profile, expand_lobby_name, numbered
 from .widgets import button, hint
 
@@ -325,6 +325,11 @@ class HostingPage(QWidget):
         form.addRow("Start the game", self.start)
         self.players = self._number("start_players", 1, 24)
         form.addRow("Players needed", self.players)
+        self.pick = self._choice("pick_mode", [("I choose it myself", ""), *((m, m) for m in autopick.MODES)])
+        self.pick_hint = hint("Clicks the mode for you when you are red (the first slot) and the game is in "
+                              "front. Blizzard's rules forbid automated input, so this is at your own risk.")
+        form.addRow("Game mode", self.pick)
+        form.addRow("", self.pick_hint)
         self.game_form, self.balance = form, self._check("auto_balance", "Balance teams by rating first")
         form.addRow("", self.balance)
         form.addRow("", self._check("rehost", "Host the next lobby after each game"))
@@ -469,6 +474,9 @@ class HostingPage(QWidget):
         self.number.setChecked(on)
         self.number.blockSignals(False)
         self.next_number.setVisible(on)
+        picks = any(autopick.supports(Path(m).stem) for m in p.maps)
+        self.game_form.setRowVisible(self.pick, picks)
+        self.game_form.setRowVisible(self.pick_hint, picks and bool(p.pick_mode))
         self.players.setEnabled(p.start_mode == "players")
         self.group.setPlaceholderText(maps.rating_group(title) if p.maps else "")
 

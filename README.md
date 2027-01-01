@@ -39,6 +39,8 @@ To build a single `.exe`: `pip install -r requirements-dev.txt`, then
 - Tells you about newer versions of your maps, in your maps folder and in open lobbies online
 - Game mode, heroes and other statistics for maps that record them (W3MMD, such as Direct Strike),
   and separate ratings per game mode
+- Direct Strike: can click your game mode (Classic, Draft or Mixed) at the start. Off by default,
+  because Blizzard's rules forbid automated input
 - Player history: how often you played together, who left early, and your own notes
 - After a game, asks whether to ban players who left three minutes or more before the end
 - Sound and Windows notifications, optional Discord messages, and a compact window that stays on top

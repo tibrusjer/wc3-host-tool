@@ -6,7 +6,7 @@ from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea,
                                QStackedWidget, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
 
-from .. import replay, system
+from .. import autopick, replay, system
 from ..config import Config
 from ..discord import Discord, lobby_message
 from ..engine import Engine, Phase
@@ -56,6 +56,7 @@ class MainWindow(QMainWindow):
         self.small = button("Compact", self._toggle_compact,
                             tip="A small window that stays on top, with the lobby only")
         self.compact = False
+        self.picker, self._playing = autopick.Picker(self._log), False
         self.host = button("Start hosting", self._toggle, primary=True)
         words = QVBoxLayout()
         words.setSpacing(0)
@@ -151,7 +152,20 @@ class MainWindow(QMainWindow):
     def _tick(self) -> None:
         self.engine.tick()
         self._look_for_game()
+        self._pick_mode()
         self.refresh()
+
+    def _pick_mode(self) -> None:
+        playing = self.engine.phase is Phase.INGAME
+        if playing and not self._playing and not self.demo:
+            lobby, mode = self.engine.lobby, self.engine.profile.pick_mode
+            if lobby and lobby.is_host and mode and autopick.supports(
+                    lobby.map_path.replace("\\", "/").rsplit("/", 1)[-1]):
+                self.picker.start(mode)
+        elif not playing:
+            self.picker.stop()
+        self._playing = playing
+        self.picker.tick()
 
     def _look_for_game(self) -> None:
         now = monotonic()
