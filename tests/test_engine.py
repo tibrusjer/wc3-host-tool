@@ -234,7 +234,7 @@ def test_balances_before_starting(rig):
     for name, elo in ((ME, 2000), ("a#1", 1900), ("b#1", 1100), ("c#1", 1000)):
         r.store.set_elo(name, "test td", elo)
     r.open(ME, "a#1", "b#1", "c#1")
-    r.wait(11)
+    r.wait(6)
     swaps = [t for t in r.said() if t.startswith("!swap")]
     assert len(swaps) == 1 and not r.sent("LobbyStart")
     _, x, y = swaps[0].split()
@@ -365,3 +365,20 @@ def test_without_ratings_nothing_is_rated_or_refused(rig):
     assert r.store.rating("a#1", "test td").elo == 2000
     r.store.set_details(game.id, "Mixed", {}, "test td · mixed")  # stays uncounted
     assert r.store.game(game.id).deltas == {} and r.store.game(game.id).winner == 1
+
+
+@pytest.mark.parametrize("delay,wait", [(10, 5), (5, 0), (3, 0), (30, 25)])
+def test_the_announced_time_includes_the_games_own_countdown(rig, delay, wait):
+    r = rig(start_delay=delay)
+    r.open()
+    r.roster(ME, "a#1", "b#1", "c#1")
+    r.wait(0.25)
+    total = max(delay, 5)  # the game always counts down from 5
+    assert r.engine.status() == f"Starting in {total} s"
+    if wait:
+        r.wait(wait - 0.25)
+        assert not r.sent("LobbyStart")
+    r.wait(0.5)
+    assert len(r.sent("LobbyStart")) == 1
+    r.wait(1)
+    assert f"Starting in {total} seconds." in r.said()

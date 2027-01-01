@@ -376,7 +376,8 @@ class HostingPage(QWidget):
 
         form = self._group(layout, "Lobby")
         form.addRow("Password", self._text("password"))
-        form.addRow("Countdown before start", self._number("start_delay", 3, 300, " s"))
+        form.addRow("Countdown before start", self._number("start_delay", 5, 300, " s",
+                                                            tip="Includes the 5 seconds the game counts down"))
         form.addRow("Wait before the next lobby", self._number("rehost_delay", 0, 600, " s"))
         relist = self._number("relist_minutes", 0, 60, " min")
         relist.setSpecialValueText("Off")
@@ -439,8 +440,8 @@ class HostingPage(QWidget):
         w = QLineEdit()
         return self._bind(name, w, w.textEdited)
 
-    def _number(self, name, low, high, suffix=""):
-        w = QSpinBox(minimum=low, maximum=high, suffix=suffix)
+    def _number(self, name, low, high, suffix="", tip=""):
+        w = QSpinBox(minimum=low, maximum=high, suffix=suffix, toolTip=tip)
         w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         w.wheelEvent = lambda event: event.ignore()  # scrolling the form must not edit values
         return self._bind(name, w, w.valueChanged)

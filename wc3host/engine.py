@@ -39,7 +39,7 @@ STEP_TIMEOUT = 3
 STEP_ATTEMPTS = 3
 BALANCE_TIMEOUT = 40
 HOLD_AFTER_CANCEL = 8
-MIN_START_DELAY = 3
+GAME_COUNTDOWN = 5  # seconds the game itself counts down after LobbyStart
 SCORE_WINDOW = 30
 RELIST_ATTEMPTS = 8
 
@@ -198,7 +198,7 @@ class Engine:
             if self._balancing:
                 return "Balancing teams"
             if self.start_at is not None:
-                return f"Starting in {max(0, round(self.start_at - now))} s"
+                return f"Starting in {max(0, round(self.start_at - now)) + GAME_COUNTDOWN} s"
             if self.auto_start == "full":
                 return f"Starts when full ({self.lobby.open_slots} open)"
             if self.auto_start:
@@ -797,8 +797,8 @@ class Engine:
                 self.start_at = None
                 self.say("Start cancelled, waiting for players.")
         elif self.start_at is None:
-            delay = max(self.profile.start_delay, MIN_START_DELAY)
-            self.start_at = now + delay
+            delay = max(self.profile.start_delay, GAME_COUNTDOWN)
+            self.start_at = now + delay - GAME_COUNTDOWN  # the game counts the rest
             self.say(f"Starting in {delay} seconds.")
         elif now >= self.start_at:
             self.start_at = None
