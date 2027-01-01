@@ -5,6 +5,7 @@ back to harmless defaults so a game patch degrades features instead of crashing.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,6 +18,30 @@ OBSERVER_MODES = ["No observers", "Observers on defeat", "Referees", "Full obser
 VISIBILITY_MODES = ["Default", "Hide terrain", "Map explored", "Always visible"]
 SPEEDS = ["Slow", "Normal", "Fast"]
 MENU_SCREENS = {"MAIN_MENU", "MULTIPLAYER_CUSTOM_GAMES_SETUP", "CUSTOM_LOBBIES"}
+
+
+_MARKUP = re.compile(r"\|c[0-9a-f]{8}|\|[rn]", re.I)
+
+
+def plain(text: Any) -> str:
+    """Text without Warcraft's colour codes (|cffRRGGBB ... |r) and line breaks (|n)."""
+    return " ".join(_MARKUP.sub(lambda m: " " if m[0].lower() == "|n" else "", str(text or "")).split())
+
+
+def coloured(text: Any) -> list[tuple[str, str]]:
+    """Split text at its colour codes: [(rrggbb or "", piece), ...]."""
+    text, pieces, colour, at = str(text or ""), [], "", 0
+    for code in _MARKUP.finditer(text):
+        pieces.append((colour, text[at:code.start()]))
+        at, kind = code.end(), code[0][1].lower()
+        if kind == "c":
+            colour = code[0][4:].lower()  # the first two digits are an unused alpha
+        elif kind == "r":
+            colour = ""
+        else:
+            pieces.append((colour, " "))
+    pieces.append((colour, text[at:]))
+    return [(c, piece) for c, piece in pieces if piece]
 
 
 def _int(value: Any, default: int) -> int:
@@ -77,13 +102,14 @@ class Lobby:
     map_name: str
     slots: tuple[Slot, ...]
     team_names: dict[int, str] = field(default_factory=dict)
+    map_title: str = ""  # the map name with its colour codes
 
     @classmethod
     def parse(cls, raw: dict) -> "Lobby":
         map_data = raw.get("mapData") or {}
         team_data = raw.get("teamData") or {}
         names = {
-            t["team"]: str(t.get("name") or "")
+            t["team"]: plain(t.get("name"))
             for t in team_data.get("teams") or []
             if isinstance(t, dict) and isinstance(t.get("team"), int)
         }
@@ -91,9 +117,10 @@ class Lobby:
             name=str(raw.get("lobbyName") or ""),
             is_host=bool(raw.get("isHost")),
             map_path=str(map_data.get("mapPath") or ""),
-            map_name=str(map_data.get("mapName") or ""),
+            map_name=plain(map_data.get("mapName")),
             slots=tuple(Slot.parse(p) for p in raw.get("players") or []),
             team_names=names,
+            map_title=str(map_data.get("mapName") or ""),
         )
 
     @property

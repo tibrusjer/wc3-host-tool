@@ -8,6 +8,7 @@ from wc3host.config import Config, Profile, expand_lobby_name
 from wc3host.protocol import Lobby
 from wc3host.store import Store
 from wc3host.trace import Trace
+from wc3host.ui.widgets import rich
 from wc3host.ui.window import offline_status
 
 
@@ -128,6 +129,19 @@ def test_lobby_name_fits_the_game_limit():
     name = expand_lobby_name("{map} #{n}", 12, "Ünïcode_" * 10)
     assert len(name.encode()) <= 31 and name.endswith("#12")
     assert expand_lobby_name("DS {n}", 3, "x") == "DS 3"
+
+
+def test_colour_codes_are_removed():
+    assert protocol.plain("|cff03adfcDirect Strike 6.5.14") == "Direct Strike 6.5.14"
+    assert protocol.plain("|CFFFF0000Red|r|nTeam") == "Red Team"
+    assert protocol.plain("A|B |cool") == "A|B |cool" and protocol.plain(None) == ""
+
+
+def test_colour_codes_are_shown_as_colours():
+    assert rich("|cff03adfcDirect|r <b>6.5") == '<span style="color:#03adfc">Direct</span> &lt;b&gt;6.5'
+    assert rich("|CFFFF0000A|cff00ff00B") == (
+        '<span style="color:#ff0000">A</span><span style="color:#00ff00">B</span>')
+    assert rich("plain") == "plain"
 
 
 def test_chat_split_keeps_every_word():

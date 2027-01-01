@@ -1,8 +1,18 @@
 """Small shared pieces."""
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QPushButton, QTableWidget, QTableWidgetItem
+
+from ..protocol import coloured
+
+
+def rich(text: str) -> str:
+    """HTML for a text with Warcraft colour codes. Everything else is escaped."""
+    return "".join(f'<span style="color:#{colour}">{escape(piece)}</span>' if colour
+                   else escape(piece) for colour, piece in coloured(text))
 
 
 def button(text: str, slot, primary: bool = False, tip: str = "") -> QPushButton:

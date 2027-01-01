@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMe
 
 from ..engine import Engine, Phase
 from ..protocol import OBSERVER_TEAM, SLOT_CLOSED, SLOT_OPEN
-from .widgets import Table, button
+from .widgets import Table, button, rich
 
 
 class LobbyPage(QWidget):
@@ -17,9 +17,9 @@ class LobbyPage(QWidget):
         super().__init__()
         self.engine = engine
         self._shown = None
-        self.title = QLabel("No lobby")
+        self.title = QLabel("No lobby", textFormat=Qt.TextFormat.RichText)
         self.title.setObjectName("title")
-        self.detail = QLabel("")
+        self.detail = QLabel("", textFormat=Qt.TextFormat.RichText)
         self.detail.setObjectName("hint")
         self.table = Table(["#", "Player", "Team", "Rating", "Games", "Region"])
         self.table.setColumnWidth(0, 40)
@@ -103,9 +103,11 @@ class LobbyPage(QWidget):
             self.detail.setText("")
             self.table.fill([])
             return
-        self.title.setText(lobby.name)
-        self.detail.setText(f"{lobby.map_name}   ·   {len(lobby.players)}/{lobby.capacity} players"
-                            f"   ·   {e.team_summary()}")
+        self.title.setText(rich(lobby.name))
+        gap = "&nbsp;&nbsp; · &nbsp;&nbsp;"
+        self.detail.setText(gap.join((
+            rich(lobby.map_title), f"{len(lobby.players)}/{lobby.capacity} players",
+            escape(e.team_summary()))))
         group, rows = e.group, []
         for s in sorted(lobby.slots, key=lambda s: (s.team, s.index)):
             if s.is_observer and not s.human:
