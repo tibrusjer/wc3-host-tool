@@ -1,91 +1,133 @@
 # WC3 Host Tool
 
-Hosts Warcraft III: Reforged custom games on Battle.net, for any map. It creates the lobby,
-fills in the routine work (welcome, bans, balance, start) and opens the next lobby after the game.
+A Windows program that helps you host custom games in **Warcraft III: Reforged**, on any map.
 
-## Start
+It opens the lobby on Battle.net, starts the game when everyone is there, keeps out the players you
+banned and remembers who you played with. You stay the host and play as usual.
 
-```
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python main.py
-```
+**[Download the latest version](https://github.com/tibrusjer/wc3-host-tool/releases/latest)** (Windows, no installation)
 
-1. Click **Install link** once, then restart Warcraft III.
-2. Sign in to Battle.net and wait until the status says *Connected*.
-3. In **Host**, double-click a map and press **Start hosting**.
+![Choosing a map and the lobby settings](docs/host.png)
 
-The tool and the game can be started in any order. If Warcraft III was already running when the link
-was installed, the tool asks you to restart the game.
+![A lobby with teams, notes and chat](docs/lobby.png)
 
-You can also host a game in Warcraft III yourself. The tool picks up any lobby you host, and the
-commands, bans and balancing work there too. Lobbies of other players are shown but never changed.
+*The pictures show made-up maps and players.*
 
-`python main.py --demo` runs everything against a simulated game with separate, temporary data.
+## What it does
 
-To build a single `.exe`: `pip install -r requirements-dev.txt`, then
-`pyinstaller --onefile --windowed --name WC3HostTool main.py`.
+**Hosting**
+- Opens the lobby and starts the game when it is full, at a number of players, or when you say so
+- Numbers your lobbies (#1, #2, #3…) and, if you like, opens the next one after each game
+- Sends welcome and repeated messages, and takes commands in the lobby chat
+- Notifies you with a sound when the lobby is full, and can post to your Discord channel
+- Shrinks to a small window that stays on top
 
-## Features
+**Maps**
+- Lists your maps with search and favourites, and shows players, teams and author from the map file
+- Remembers your settings for each map
+- Tells you when a newer version of a map is out and where its author publishes it
+- Searches [Epic War](https://www.epicwar.com/maps/). You download in your browser and add the map with one click
 
-- Automatic start when full or at a number of players, with a countdown that stops if someone leaves
-- Optional player ratings (Elo), off until you turn them on in **Settings**
-- Team balancing by rating for any number of teams, keeping team sizes on asymmetric maps
-- Ratings per map family, so all versions of a map share them
-- Ban list with import and export, admins, minimum rating or minimum games
-- Map rotation, optional rehosting, numbered lobby names (#1, #2…), welcome and repeated messages
-- A profile per kind of game
-- Reads players, teams and author from the map file, and remembers your settings per map
-- Search for maps on Epic War. They are downloaded in your browser, then added with one click
-- Favourite maps, kept at the top of the list
-- Tells you about newer versions of your maps, in your maps folder and in open lobbies online,
-  and opens the page where the author publishes the map, if the map names one
-- Game mode, heroes and other statistics for maps that record them (W3MMD, such as Direct Strike),
-  and separate ratings per game mode
-- Player history: how often you played together, who left early, and your own notes
-- After a game, asks whether to ban players who left three minutes or more before the end
-- Sound and Windows notifications, optional Discord messages, and a compact window that stays on top
+**Players**
+- Ban list, admins, and your own notes about players
+- Shows how often you played together and who left early
+- Asks after a game whether to ban players who left at least three minutes before the end
+- Shows heroes, game mode and other statistics for maps that record them (W3MMD, such as Direct Strike)
+- Optional Elo ratings and team balancing, off until you turn them on
+
+## Getting started
+
+1. Download `WC3HostTool.exe` and open it. It is not signed, so Windows may warn about an unknown
+   publisher. If you would rather not trust a finished file, [run it from source](#run-from-source).
+2. Click **Install link** once, then restart Warcraft III.
+3. Sign in to Battle.net. The dot in the tool turns green when the game is connected.
+4. Double-click a map under **Host** and press **Start hosting**.
+
+You can also host a lobby in Warcraft III yourself, and the tool will help with that one. It shows
+lobbies of other players but never changes them.
+
+## Please know before you use it
+
+- **Use it at your own risk.** This is an unofficial tool. Blizzard has not approved it, and its rules
+  restrict programs that automate the game. I cannot promise that using it is safe for your account.
+- It uses the connection of the game's own menus. It does not read or change the game's memory, and it
+  does not play for you or click in the game.
+- A game patch can break it, because Blizzard does not document that connection.
+- This is a first version. Opening, filling and starting lobbies, noticing the end of a game and hosting
+  the next one worked in real games. Kicking, banning, swapping and balancing have so far been tested
+  mostly against a simulated game. Please [report problems](https://github.com/tibrusjer/wc3-host-tool/issues).
 
 ## Chat commands
 
+Type these in the lobby. Players can be named by part of their name or by slot number.
+
 | Who | Commands |
 |---|---|
-| Everyone | `.help` `.stats [player]` `.status` `.teams` |
-| Admins | `.pubs` (wait until full, balance, start) `.pub` (balance when full) `.start [players]` `.stop` `.balance` `.swap a b` `.kick` `.ban` `.unban` `.elo player 1.8k` `.open 5` `.close 5` |
-| Host | `.addadmin` `.deladmin` |
+| Everyone | `.help` `.stats [player]` `.status` |
+| Admins | `.start [players]` `.stop` `.pubs` `.swap a b` `.kick player` `.ban player` `.unban player` `.open 5` `.close 5` |
+| Host | `.addadmin player` `.deladmin player` |
 
-Players can be named by part of their name or by slot number. Admin rights use the full BattleTag.
+With ratings on, there are also `.teams` for everyone, and `.balance`, `.pub` and `.elo player 1.8k` for
+admins. The dot can be changed in **Settings**.
 
-## Ratings
+## Winners and ratings
 
-Ratings are off by default. Turn on **Settings > Results > Rate players** to show them, balance teams
-by them and set a minimum rating. `.teams`, `.pub`, `.balance` and `.elo` only work while they are on.
-A winner set while ratings are off does not change any rating.
+Custom maps have no common way to say who won, so you confirm the winner under **Players**. The tool
+suggests one when the game or the map reports it. Some maps report the wrong winner, so each report is
+compared with the results you confirmed: after one wrong report, that map's reports are no longer used.
 
-Custom maps have no common way to report a winner. The tool records who played on which team, and
-suggests the winner when the game reports whether *you* won, or when the map writes the
-result to the replay (W3MMD statistics or win and loss codes). Confirm or correct it in the **Players** tab.
+Ratings are off by default. Turn them on under **Settings > Results**.
 
-Some maps report the wrong winner. Direct Strike told a host who had lost that they won. So the
-tool compares the game's report with the winners you confirm: one wrong report and it is no longer
-used for that map, and it is never applied without asking before three were right.
+## What goes over the internet
+
+There is no account, tracking or advertising. Besides the game itself, the tool contacts:
+
+| Site | When | What for |
+|---|---|---|
+| api.github.com | At start, can be turned off | Is there a new version of this tool? |
+| api.wc3stats.com | Every 20 minutes, can be turned off | The public list of open lobbies, to spot newer map versions |
+| epicwar.com | When you search for maps | Your search words |
+| discord.com | Only if you set up a webhook | Lobby name, map and player count, never player names |
+
+Settings, bans, notes and history stay on your PC in `%LOCALAPPDATA%\WC3HostTool`. `game.log` in that
+folder helps to find problems. It leaves out chat and passwords but contains the names of players in your
+lobbies, so look through it before you share it.
 
 ## How it connects
 
-Warcraft III's menus talk to the game over a local websocket. With the game's "Allow Local Files"
-setting on, it loads `_retail_\webui\index.html`. **Install link** puts this tool's own page there,
-which reports the websocket's address. It does not read game memory. Blizzard does not document this
-interface, so a patch can break it.
+The menus of Warcraft III talk to the game over a local websocket. With the game's "Allow Local Files"
+setting on, the game loads `_retail_\webui\index.html`. **Install link** turns that setting on and puts
+this tool's page there, which tells the tool where the websocket is.
 
-The game loads only one such page. The page of LGNbot or WC3 Multi-Tool is set aside unchanged as
-`index.html.before-wc3host`, and those tools (including LGNbot's game recorder) cannot connect until
-you press **Remove link** and restart the game. If one of them writes its page again, this tool shows
-the link as not installed.
+The game loads only one such page, so LGNbot, WC3 MultiTool and similar programs cannot connect at the
+same time. Their page is set aside unchanged and comes back with **Remove link** in Settings.
 
-Data is stored in `%LOCALAPPDATA%\WC3HostTool`. `game.log` there holds the last session's exchange
-with the game, for finding problems. Chat, friends and passwords are left out.
+## Run from source
 
-## Credits
+You need Windows and Python 3.14. Older versions have not been tried.
+
+```
+git clone https://github.com/tibrusjer/wc3-host-tool
+cd wc3-host-tool
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python main.py
+```
+
+| To | Run |
+|---|---|
+| Try it with a simulated game | `.venv\Scripts\python main.py --demo` |
+| Run the tests | `.venv\Scripts\python -m pytest` |
+| Build the .exe | `.venv\Scripts\pyinstaller --onefile --windowed --name WC3HostTool main.py` |
+
+## Credits and licence
 
 The message format was learned from [wc3MultiTool](https://github.com/kgallimore/wc3MultiTool),
 [GHost Reforged](https://github.com/shideneyu/ghost-reforged) and its fork
-[w3-host-bot](https://github.com/Lilydales/w3-host-bot). Not affiliated with Blizzard Entertainment.
+[w3-host-bot](https://github.com/Lilydales/w3-host-bot). Thank you!
+
+The code is available under the [MIT licence](LICENSE). The .exe also contains Python and
+[Qt for Python](https://doc.qt.io/qtforpython-6/) (LGPL), which have their own licences.
+
+Warcraft III is a trademark of Blizzard Entertainment. This project is not affiliated with or endorsed by
+Blizzard.

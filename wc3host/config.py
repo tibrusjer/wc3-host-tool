@@ -60,6 +60,7 @@ class Settings:
     ratings: bool = False  # Elo, balancing by it and entry limits; the host opts in
     split_modes: bool = True
     check_maps: bool = True
+    check_app: bool = True
     favourites: list[str] = field(default_factory=list)  # map paths
     active_profile: str = "Default"
 

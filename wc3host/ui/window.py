@@ -11,6 +11,7 @@ from ..config import Config
 from ..discord import Discord, lobby_message
 from ..engine import Engine, Phase
 from ..online import OpenLobbies
+from ..updates import DOWNLOAD, AppUpdates
 from .browse import BrowsePage
 from .hosting import HostingPage
 from .leavers import LeaverDialog
@@ -81,6 +82,15 @@ class MainWindow(QMainWindow):
         row.addStretch()
         row.addWidget(button("Install link", self.settings.install))
 
+        self.update_banner = QFrame(objectName="banner")
+        row = QHBoxLayout(self.update_banner)
+        self.update_text = QLabel()
+        row.addWidget(self.update_text)
+        row.addStretch()
+        row.addWidget(button("Open download page", self._open_download, primary=True))
+        row.addWidget(button("Not now", self.update_banner.hide))
+        self.update_banner.hide()
+
         self.tabs = QTabWidget()
         for page, title in ((self.stage, "Host"), (self.browse, "Find maps"),
                             (self.players, "Players"),
@@ -90,6 +100,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(center)
         layout.addLayout(top)
         layout.addWidget(self.banner)
+        layout.addWidget(self.update_banner)
         layout.addWidget(self.tabs, 1)
         self.setCentralWidget(center)
 
@@ -127,10 +138,17 @@ class MainWindow(QMainWindow):
         self.browse.noticed.connect(self._log)
         self.browse.added.connect(lambda _path: self.hosting.scan())
         self.browse.host.connect(self._host_map)
+        self.app_updates = AppUpdates(self)
+        self.app_updates.available.connect(self._app_update)
+        self.app_updates.current.connect(lambda: self.settings.app_state(", the newest"))
+        self.app_updates.failed.connect(lambda: self.settings.app_state(". GitHub could not be reached"))
+        self.settings.app_check.connect(self.app_updates.check)
         self.map_timer = QTimer(self, interval=MAP_CHECK * 1000)
         self.map_timer.timeout.connect(self._check_maps)
         if not demo:
             self.map_timer.start()
+            if config.settings.check_app:
+                QTimer.singleShot(5000, self, self.app_updates.check)
             QTimer.singleShot(3000, self, self._check_maps)
             QTimer.singleShot(1000, self, self._read_old_replays)
         self._check_link()
@@ -140,6 +158,14 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._tick)
         self.timer.start()
         self._tick()
+
+    def _app_update(self, version: str) -> None:
+        self.settings.app_state(f". Version {version} is available")
+        self.update_text.setText(f"WC3 Host Tool {version} is available.")
+        self.update_banner.show()
+
+    def _open_download(self) -> None:
+        self.browse.open(DOWNLOAD)
 
     def _find_map(self, words: str) -> None:
         self.tabs.setCurrentWidget(self.browse)

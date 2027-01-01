@@ -6,7 +6,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import discord, system, webui
+from .. import __version__, discord, system, webui
 from ..config import Config
 from .widgets import button, hint
 
@@ -16,6 +16,7 @@ class SettingsPage(QWidget):
     maps_changed = Signal()
     discord_test = Signal()
     ratings_changed = Signal()
+    app_check = Signal()
 
     def __init__(self, config: Config, demo: bool = False):
         super().__init__()
@@ -96,7 +97,16 @@ class SettingsPage(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(9, 12, 9, 9)
-        for group in (box, alerts, chat, results, folders):
+        about = QGroupBox("This program")
+        form = QFormLayout(about)
+        self.version = QLabel(f"Version {__version__}")
+        row = QHBoxLayout()
+        row.addWidget(self.version, 1)
+        row.addWidget(button("Check for a new version", self._check_app))
+        form.addRow(row)
+        form.addRow(self._check("check_app", "Look on GitHub for a new version when the tool starts"))
+
+        for group in (box, alerts, chat, results, folders, about):
             layout.addWidget(group)
         layout.addStretch()
         self.refresh()
@@ -117,6 +127,13 @@ class SettingsPage(QWidget):
     def _set(self, name: str, value) -> None:
         setattr(self.config.settings, name, value)
         self.config.save()
+
+    def _check_app(self) -> None:
+        self.version.setText(f"Version {__version__}, checking…")
+        self.app_check.emit()
+
+    def app_state(self, text: str) -> None:
+        self.version.setText(f"Version {__version__}{text}")
 
     def _discord_changed(self) -> None:
         url = self.discord.text().strip()
