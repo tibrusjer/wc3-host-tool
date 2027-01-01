@@ -378,6 +378,11 @@ class HostingPage(QWidget):
         form.addRow("Password", self._text("password"))
         form.addRow("Countdown before start", self._number("start_delay", 3, 300, " s"))
         form.addRow("Wait before the next lobby", self._number("rehost_delay", 0, 600, " s"))
+        relist = self._number("relist_minutes", 0, 60, " min")
+        relist.setSpecialValueText("Off")
+        form.addRow("List again if nobody joins for", relist)
+        form.addRow("", hint("Closes an empty slot and opens it at once, so that the game shows the lobby in the "
+                             "list again. Public lobbies with two or more open slots only."))
 
         form = self._group(layout, "Your seat")
         form.addRow("You", self._choice("host_seat", [

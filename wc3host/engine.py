@@ -41,6 +41,7 @@ BALANCE_TIMEOUT = 40
 HOLD_AFTER_CANCEL = 8
 MIN_START_DELAY = 3
 SCORE_WINDOW = 30
+RELIST_ATTEMPTS = 8
 
 
 @dataclass
@@ -58,6 +59,16 @@ class Balancing:
     deadline: float
     step: tuple | None = None
     sent: float = 0
+    attempts: int = 0
+
+
+@dataclass
+class Relist:
+    """Closing and opening a slot, so that the game lists the lobby again."""
+    sent: float
+    slot: int | None = None  # None: waiting for a fresh roster to choose from
+    closed: bool = False  # confirmed by the game
+    opened: bool = False  # asked for
     attempts: int = 0
 
 
@@ -169,6 +180,9 @@ class Engine:
         self._told_full = self._told_nearly = False
         self._observe_tries = 0
         self._observe_at = 0.0
+        self._relist: Relist | None = None
+        self._relist_failed = self._relisted = False
+        self._quiet_since = self.clock()
         self._next_announcement = self.clock() + self.profile.announcement_minutes * 60
         self.start_at = None
 
@@ -509,6 +523,7 @@ class Engine:
                 if not slot.is_self:
                     self.on_log(f"{slot.name} joined{self._about(slot.name)}")
                     self._welcome[key] = now + 1.5
+                    self._quiet_since = now
         for key in self._known.keys() - present.keys():
             self.on_log(f"{self._known[key]} left")
             self._welcome.pop(key, None)
@@ -526,6 +541,7 @@ class Engine:
         for slot in present.values():
             self._check_entry(slot)
         self._send_kicks()
+        self._relist_step()
         self._check_filling()
         self._balance_step()
 
@@ -540,7 +556,69 @@ class Engine:
             parts.append(h.note)
         return f" ({'; '.join(parts)})" if parts else ""
 
+    # Listing again -------------------------------------------------------
+    @property
+    def _slot_held(self) -> bool:
+        """One slot is closed only for a moment, so the lobby is not as full as it looks."""
+        return self._relist is not None and self._relist.slot is not None
+
+    def _may_relist(self, now: float) -> bool:
+        minutes = self.profile.relist_minutes
+        return bool(self.hosting and minutes and not self.profile.private and not self._relist_failed
+                    and now - self._quiet_since >= minutes * 60
+                    and self.lobby.open_slots >= 2  # a player who joins meanwhile finds a place
+                    and not self._kicks and not self._balancing and self.start_at is None)
+
+    def _tick_relist(self, now: float) -> None:
+        job = self._relist
+        if job is None:
+            if self._may_relist(now):
+                # Closing a slot throws out who is in it, so look at the newest roster first.
+                self._relist = Relist(now)
+                self._send("SendGameLobbySetup", {})
+        elif now - job.sent >= STEP_TIMEOUT:
+            job.attempts += 1
+            job.sent = now
+            if job.attempts >= RELIST_ATTEMPTS:
+                self._relist, self._relist_failed = None, True
+                slot = next((s for s in self.lobby.slots if s.index == job.slot), None)
+                self.on_log(f"Slot {job.slot + 1} could not be opened again. Please open it yourself"
+                            if slot and slot.status == protocol.SLOT_CLOSED
+                            else "The lobby could not be listed again")
+                self._check_filling()
+                return
+            job.opened = False  # the last request may be lost
+            self._send("SendGameLobbySetup", {})
+
+    def _relist_step(self) -> None:
+        """Go on with a roster that has just arrived."""
+        job = self._relist
+        if job is None or not self.managing:
+            return
+        now = self.clock()
+        if job.slot is None:
+            spare = self.lobby.spare_slot
+            if not self._may_relist(now) or not spare:
+                self._relist = None
+                return
+            job.slot, job.sent = spare.index, now
+            self.slot_command("CloseSlot", job.slot)
+            return
+        slot = next((s for s in self.lobby.slots if s.index == job.slot), None)
+        if slot and slot.status == protocol.SLOT_CLOSED:
+            job.closed = True
+            if not job.opened:
+                job.opened, job.sent = True, now
+                self.slot_command("OpenSlot", job.slot)
+        elif job.closed or slot is None or slot.status == protocol.SLOT_TAKEN:
+            self._relist, self._quiet_since = None, now
+            if job.closed and not self._relisted:
+                self._relisted = True  # told once per lobby
+                self.on_log("Nobody joined for a while, so the lobby was listed again")
+
     def _check_filling(self) -> None:
+        if self._slot_held:
+            return
         lobby = self.lobby
         if lobby.open_slots:
             self._told_full = False
@@ -706,7 +784,7 @@ class Engine:
         self._send("SendGameLobbySetup", {})
 
     def _auto(self, now: float) -> None:
-        if self._balancing or now < self._hold_until:
+        if self._balancing or self._slot_held or now < self._hold_until:
             return
         if not self.auto_start:  # balance a full lobby once, the host starts it
             names = {p.key for p in self.lobby.players}
@@ -930,6 +1008,7 @@ class Engine:
                 self.say(self._fill(p.announcement))
         self._send_kicks()
         self._balance_step()
+        self._tick_relist(now)
         if self.phase is Phase.LOBBY:
             self._auto(now)
 

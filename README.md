@@ -19,6 +19,7 @@ banned and remembers who you played with. You stay the host and play as usual.
 - Opens the lobby and starts the game when it is full, at a number of players, or when you say so
 - Numbers your lobbies (#1, #2, #3…) and, if you like, opens the next one after each game
 - Sends welcome and repeated messages, and takes commands in the lobby chat
+- Can list a quiet lobby again by closing and opening an empty slot (off by default)
 - Notifies you with a sound when the lobby is full, and can post to your Discord channel
 - Shrinks to a small window that stays on top
 

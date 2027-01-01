@@ -35,6 +35,7 @@ class Profile:
     auto_balance: bool = False
     rehost: bool = False
     rehost_delay: int = 15
+    relist_minutes: int = 0  # without a new player, until the lobby is listed again; 0: never
     rating_group: str = ""  # empty: derived from the map name
     min_elo: int = 0
     min_games: int = 0

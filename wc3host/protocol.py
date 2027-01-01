@@ -144,6 +144,12 @@ class Lobby:
         return sum(s.status == SLOT_OPEN and not s.is_observer for s in self.slots)
 
     @property
+    def spare_slot(self) -> Slot | None:
+        """The last open playing slot. Players who join take the first one."""
+        free = [s for s in self.slots if s.status == SLOT_OPEN and not s.is_observer]
+        return max(free, key=lambda s: s.index, default=None)
+
+    @property
     def capacity(self) -> int:
         """Playing slots a human could hold."""
         return len(self.players) + self.open_slots
