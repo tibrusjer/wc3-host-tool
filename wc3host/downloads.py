@@ -2,11 +2,36 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import zipfile
+import zlib
 from pathlib import Path
 
 from .maps import EXTENSIONS
 from .mpq import Archive
+
+
+WATCHED = EXTENSIONS | {".zip"}
+MAX_MAP = 1_000_000_000  # far above what the game takes; stops a zip that unpacks without end
+
+
+def _maps_in(archive: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, str]]:
+    """Maps in a zip with the file name each gets. Folders inside the zip are ignored."""
+    found = {}
+    for info in archive.infolist():
+        name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", re.split(r"[\\/]", info.filename)[-1])
+        if os.path.splitext(name)[1].casefold() in EXTENSIONS and not name.startswith("._"):
+            found.setdefault(name.casefold(), (info, name))
+    return list(found.values())
+
+
+def is_zip_with_maps(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return bool(_maps_in(archive))
+    except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile):
+        return False
 
 
 def is_map(path: Path) -> bool:
@@ -39,6 +64,41 @@ def add(path: Path, maps_dir: Path) -> Path:
     return target
 
 
+def add_all(path: Path, maps_dir: Path) -> list[Path]:
+    """Add a map, or all maps in a zip. Maps that are already there are left alone."""
+    if path.suffix.casefold() != ".zip":
+        return [add(path, maps_dir)]
+    folder = target_folder(maps_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    added, present = [], 0
+    try:
+        with zipfile.ZipFile(path) as archive:
+            for info, name in _maps_in(archive):
+                target = folder / name
+                if target.exists():
+                    present += 1
+                    continue
+                part = target.with_name(name + ".part")
+                try:
+                    left = MAX_MAP
+                    with archive.open(info) as data, open(part, "wb") as out:
+                        while left >= 0 and (block := data.read(1 << 20)):
+                            left -= len(block)
+                            out.write(block)
+                    if left >= 0 and is_map(part):
+                        os.rename(part, target)
+                        added.append(target)
+                finally:
+                    part.unlink(missing_ok=True)
+    except (RuntimeError, NotImplementedError, EOFError, zlib.error, zipfile.BadZipFile) as error:
+        if not added:
+            raise OSError("the zip is damaged or has a password") from error
+    if not added:
+        raise FileExistsError(f"The maps in {path.name} are already in your maps folder") if present \
+            else OSError("there is no working map in it")
+    return added
+
+
 class Watcher:
     """Finds maps that appear in the downloads folder after start()."""
 
@@ -60,7 +120,7 @@ class Watcher:
         try:
             with os.scandir(self.folder) as entries:
                 for entry in entries:
-                    if os.path.splitext(entry.name)[1].casefold() in EXTENSIONS and entry.is_file():
+                    if os.path.splitext(entry.name)[1].casefold() in WATCHED and entry.is_file():
                         info = entry.stat()
                         found[entry.name] = (info.st_size, info.st_mtime_ns)
         except OSError:
@@ -76,7 +136,8 @@ class Watcher:
             # unchanged between two looks: the browser has finished writing
             if state[0] and self._known.get(name) != state and self._last.get(name) == state:
                 self._known[name] = state
-                if is_map(self.folder / name):
+                check = is_zip_with_maps if name.casefold().endswith(".zip") else is_map
+                if check(self.folder / name):
                     ready.append(self.folder / name)
         self._last = now
         return ready

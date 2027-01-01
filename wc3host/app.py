@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from . import __version__, system
+from . import __version__, backup, system
 from .bridge import Bridge
 from .config import Config, data_dir
 from .engine import Engine
@@ -41,6 +41,7 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
         QMessageBox.critical(None, "WC3 Host Tool",
                              f"Port {PORT} is in use. WC3 Host Tool is probably already running.")
         return 1
+    restored = backup.apply_pending(folder, str(system.find_maps() or ""))
     config = Config(folder)
     settings = config.settings
     if demo:
@@ -70,6 +71,8 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
         from .simulator import FakeGame
         window.fake = FakeGame(bridge.port, interval=1500, game_ms=8000, parent=window)
     window.show()
+    if restored:
+        QMessageBox.information(window, "Restore a backup", restored)
     code = app.exec()
     bridge.close()
     store.close()

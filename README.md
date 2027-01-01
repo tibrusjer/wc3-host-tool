@@ -26,13 +26,15 @@ banned and remembers who you played with. You stay the host and play as usual.
 - Lists your maps with search and favourites, and shows players, teams and author from the map file
 - Remembers your settings for each map
 - Tells you when a newer version of a map is out and where its author publishes it
-- Searches [Epic War](https://www.epicwar.com/maps/). You download in your browser and add the map with one click
+- Searches [Epic War](https://www.epicwar.com/maps/). You download in your browser and add the map with one click,
+  also when it comes in a zip
 
 **Players**
 - Ban list, admins, and your own notes about players
 - Shows how often you played together and who left early
 - Asks after a game whether to ban players who left at least three minutes before the end
 - Shows heroes, game mode and other statistics for maps that record them (W3MMD, such as Direct Strike)
+- Saves everything to one backup file, for example when you change PC
 - Optional Elo ratings and team balancing, off until you turn them on
 
 ## Getting started
@@ -55,7 +57,8 @@ lobbies of other players but never changes them.
 - A game patch can break it, because Blizzard does not document that connection.
 - This is a first version. Opening, filling and starting lobbies, noticing the end of a game and hosting
   the next one worked in real games. Kicking, banning, swapping and balancing have so far been tested
-  mostly against a simulated game. Please [report problems](https://github.com/tibrusjer/wc3-host-tool/issues).
+  mostly against a simulated game. Please report problems with the button
+  in Settings or [on GitHub](https://github.com/tibrusjer/wc3-host-tool/issues).
 
 ## Chat commands
 
@@ -91,7 +94,7 @@ There is no account, tracking or advertising. Besides the game itself, the tool 
 
 Settings, bans, notes and history stay on your PC in `%LOCALAPPDATA%\WC3HostTool`. `game.log` in that
 folder helps to find problems. It leaves out chat and passwords but contains the names of players in your
-lobbies, so look through it before you share it.
+lobbies. To share it, use **Save log without names** in Settings and look through the file first.
 
 ## How it connects
 

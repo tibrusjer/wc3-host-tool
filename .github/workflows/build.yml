@@ -1,0 +1,79 @@
+# Tests every push. A tag such as v1.2.0 also builds the .exe and publishes it as a release,
+# with the text of RELEASE_NOTES.md.
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - name: The tag must match the version in the code
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(python -c 'import wc3host; print(wc3host.__version__)')"
+      - run: pyinstaller --noconfirm --onefile --windowed --name WC3HostTool --icon assets/icon.ico main.py
+      - name: The program must start and keep running
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $p = Start-Process dist/WC3HostTool.exe -ArgumentList '--demo' -PassThru
+          Start-Sleep 15
+          if ($p.HasExited) { throw "It closed with code $($p.ExitCode)" }
+          taskkill /PID $p.Id /T /F
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WC3HostTool
+          path: dist/WC3HostTool.exe
+          retention-days: 7
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [test, exe]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: WC3HostTool
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '\nSHA-256: `%s`\n' "$(sha256sum WC3HostTool.exe | cut -d' ' -f1)" >> RELEASE_NOTES.md
+          gh release create "$GITHUB_REF_NAME" WC3HostTool.exe --verify-tag \
+            --title "WC3 Host Tool ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md

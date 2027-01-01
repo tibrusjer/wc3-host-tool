@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
+from time import strftime
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QStandardPaths, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import __version__, discord, system, webui
+from .. import __version__, backup, discord, report, system, webui
 from ..config import Config
 from .widgets import button, hint
 
@@ -106,7 +109,29 @@ class SettingsPage(QWidget):
         form.addRow(row)
         form.addRow(self._check("check_app", "Look on GitHub for a new version when the tool starts"))
 
-        for group in (box, alerts, chat, results, folders, about):
+        self.open = lambda url: QDesktopServices.openUrl(QUrl(url))
+        row = QHBoxLayout()
+        row.addWidget(button("Report a problem", lambda: self.open(report.issue_url()),
+                             tip="Opens a new report on GitHub in your browser"))
+        row.addWidget(button("Save log without names…", self._save_log))
+        row.addStretch()
+        form.addRow(row)
+        form.addRow(hint("The log covers the time since the tool was last started, so save it before "
+                         "you close the tool. Look through it before you share it."))
+
+        data = QGroupBox("Backup")
+        form = QFormLayout(data)
+        row = QHBoxLayout()
+        row.addWidget(button("Save a backup…", self._save_backup))
+        row.addWidget(button("Restore a backup…", self._restore))
+        row.addStretch()
+        form.addRow(row)
+        form.addRow(hint("Settings, bans, admins, notes, ratings and history in one file. Maps are not "
+                         "included. Keep the file to yourself: it holds player names, lobby passwords "
+                         "and your Discord webhook."))
+        data.setEnabled(not demo)
+
+        for group in (box, alerts, chat, results, folders, data, about):
             layout.addWidget(group)
         layout.addStretch()
         self.refresh()
@@ -134,6 +159,50 @@ class SettingsPage(QWidget):
 
     def app_state(self, text: str) -> None:
         self.version.setText(f"Version {__version__}{text}")
+
+    @staticmethod
+    def _documents(name: str) -> str:
+        place = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        return str(Path(place, name))
+
+    def _save_log(self) -> None:
+        name, _kind = QFileDialog.getSaveFileName(
+            self, "Save log without names", self._documents("wc3host-log.txt"), "Text (*.txt)")
+        if not name:
+            return
+        try:
+            log = (self.config.path.parent / "game.log").read_text("utf-8", "replace")
+            Path(name).write_text(report.anonymous(log), "utf-8")
+        except OSError as error:
+            QMessageBox.warning(self, "Save log", f"The log was not saved.\n\n{error}")
+
+    def _save_backup(self) -> None:
+        name, _kind = QFileDialog.getSaveFileName(
+            self, "Save a backup", self._documents(f"WC3HostTool backup {strftime('%Y-%m-%d')}.zip"),
+            "Backup (*.zip)")
+        if not name:
+            return
+        try:
+            self.config.save()
+            backup.save(self.config.path.parent, Path(name))
+        except (OSError, sqlite3.Error) as error:
+            QMessageBox.warning(self, "Save a backup", f"The backup was not saved.\n\n{error}")
+        else:
+            QMessageBox.information(self, "Save a backup", "The backup is saved.")
+
+    def _restore(self) -> None:
+        name, _kind = QFileDialog.getOpenFileName(
+            self, "Restore a backup", self._documents(""), "Backup (*.zip)")
+        if not name:
+            return
+        try:
+            backup.prepare(Path(name), self.config.path.parent)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Restore a backup", str(error))
+        else:
+            QMessageBox.information(
+                self, "Restore a backup", "Close the tool and start it again to restore the backup. It "
+                "replaces your current settings, bans, notes and history, which are saved first.")
 
     def _discord_changed(self) -> None:
         url = self.discord.text().strip()

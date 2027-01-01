@@ -164,14 +164,16 @@ class BrowsePage(QWidget):
             self._news("Set your Warcraft III maps folder in Settings first.")
             return
         try:
-            self._new = str(downloads.add(path, Path(folder)))
+            new = downloads.add_all(path, Path(folder))
         except FileExistsError as error:
             self._news(f"{error}.")
         except OSError as error:
             self._news(f"{path.name} could not be added: {error.strerror or error}")
         else:
-            self._news(f"{path.name} is in your maps folder.")
-            self.added.emit(self._new)
+            self._new = str(new[0]) if len(new) == 1 else None  # of several, the host chooses
+            self._news(f"{new[0].name} is in your maps folder." if self._new else
+                       f"{len(new)} maps from {path.name} are in your maps folder.")
+            self.added.emit(str(new[0]))
 
     def _host(self) -> None:
         path = self._new
