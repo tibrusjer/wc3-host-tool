@@ -12,6 +12,9 @@ PLAYER, ADMIN, HOST = 0, 1, 2
 COMMANDS: dict[str, tuple[int, str, Callable]] = {}
 
 
+RATED = {"teams", "pub", "balance", "elo"}  # only there while ratings are on
+
+
 def command(level: int, usage: str, *names: str):
     def register(function):
         for name in names:
@@ -34,7 +37,7 @@ def execute(engine: "Engine", sender: Slot, text: str) -> str | None:
         return None
     word, _, rest = text[len(prefix):].partition(" ")
     entry = COMMANDS.get(word.casefold())
-    if entry is None:
+    if entry is None or (word.casefold() in RATED and not settings.ratings):
         return None
     required, _usage, function = entry
     level = level_of(engine, sender)
@@ -77,8 +80,9 @@ def _number(text: str) -> int | None:
 def _help(engine, sender, _args):
     level, prefix = level_of(engine, sender), engine.config.settings.command_prefix
     seen = []
-    for required, usage, _f in COMMANDS.values():
-        if required <= level and usage not in seen:
+    for name, (required, usage, _f) in COMMANDS.items():
+        hidden = name in RATED and not engine.ratings
+        if required <= level and usage not in seen and not hidden:
             seen.append(usage)
     return "Commands: " + ", ".join(prefix + usage for usage in seen)
 
@@ -88,6 +92,9 @@ def _stats(engine, sender, args):
     name, problem = _pick(engine, args) if args else (sender.name, "")
     if name is None:
         return problem
+    if not engine.ratings:
+        games = engine.store.history(name).games
+        return f"{short_name(name)}: {games} game{'' if games == 1 else 's'} played here"
     r = engine.store.rating(name, engine.group)
     return f"{short_name(name)}: rating {r.elo:.0f}, {r.wins} wins, {r.losses} losses"
 
@@ -105,7 +112,9 @@ def _teams(engine, _sender, _args):
 # Admins ------------------------------------------------------------------
 @command(ADMIN, "pubs", "pubs")
 def _pubs(engine, _sender, _args):
-    engine.auto_balance, engine.auto_start = True, "full"
+    engine.auto_balance, engine.auto_start = engine.ratings, "full"
+    if not engine.ratings:
+        return "Auto mode: the game starts when the lobby is full."
     return "Auto mode: waiting for a full lobby, then balance and start."
 
 

@@ -15,6 +15,7 @@ class SettingsPage(QWidget):
     changed = Signal()
     maps_changed = Signal()
     discord_test = Signal()
+    ratings_changed = Signal()
 
     def __init__(self, config: Config, demo: bool = False):
         super().__init__()
@@ -67,7 +68,13 @@ class SettingsPage(QWidget):
         minutes.setMaximumWidth(110)
         minutes.valueChanged.connect(lambda v: self._set("min_game_minutes", v))
         form.addRow("Do not count games shorter than", minutes)
-        form.addRow("", self._check("split_modes", "Separate ratings for each game mode of a map"))
+        ratings = self._check("ratings", "Rate players (Elo) and balance teams by rating")
+        split = self._check("split_modes", "Separate ratings for each game mode of a map")
+        split.setEnabled(s.ratings)
+        ratings.toggled.connect(split.setEnabled)
+        ratings.toggled.connect(lambda _on: self.ratings_changed.emit())
+        form.addRow("", ratings)
+        form.addRow("", split)
         form.addRow("", self._check("auto_apply_results", "Apply the suggested winner without asking"))
         form.addRow("", hint("Only use this on maps that end with a proper victory or defeat. Leaving "
                              "early looks like a loss."))

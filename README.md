@@ -28,6 +28,7 @@ To build a single `.exe`: `pip install -r requirements-dev.txt`, then
 ## Features
 
 - Automatic start when full or at a number of players, with a countdown that stops if someone leaves
+- Optional player ratings (Elo), off until you turn them on in **Settings**
 - Team balancing by rating for any number of teams, keeping team sizes on asymmetric maps
 - Ratings per map family, so all versions of a map share them
 - Ban list with import and export, admins, minimum rating or minimum games
@@ -53,6 +54,10 @@ To build a single `.exe`: `pip install -r requirements-dev.txt`, then
 Players can be named by part of their name or by slot number. Admin rights use the full BattleTag.
 
 ## Ratings
+
+Ratings are off by default. Turn on **Settings > Results > Rate players** to show them, balance teams
+by them and set a minimum rating. `.teams`, `.pub`, `.balance` and `.elo` only work while they are on.
+A winner set while ratings are off does not change any rating.
 
 Custom maps have no common way to report a winner. The tool records who played on which team, and
 suggests the winner when the game reports whether *you* won, or when the map writes the

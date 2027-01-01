@@ -273,7 +273,7 @@ class Store:
             if game.status == "rated":
                 self.db.execute("UPDATE games SET status='pending' WHERE id=?", (game_id,))
         if game.status == "rated":
-            self.rate(game_id, game.winner)
+            self.rate(game_id, game.winner, count=bool(game.deltas))
 
     def report(self, game_id: int, winner: int) -> tuple[bool, bool]:
         """Keep the winner the game reports. Returns (worth suggesting, proven).
@@ -323,13 +323,20 @@ class Store:
                 found.setdefault(team if agree.pop() else other, key)
         return next(iter(found.items())) if len(found) == 1 else None
 
-    def rate(self, game_id: int, winner: int) -> dict[str, float]:
-        """Apply a result. A game already rated is undone first, so it never counts twice."""
+    def rate(self, game_id: int, winner: int, count: bool = True) -> dict[str, float]:
+        """Apply a result. A game already rated is undone first, so it never counts twice.
+
+        Without `count` only the winner is kept and no rating changes.
+        """
         game = self.game(game_id)
         if game is None or game.status == "running":
             return {}
         with self.db:
             self._undo(game)
+            if not count:
+                self.db.execute("UPDATE games SET status='rated',winner=?,deltas='{}' WHERE id=?",
+                                (winner, game_id))
+                return {}
             members = [p for team in game.teams.values() for p in team]
             current = {p: self.rating(p, game.group) for p in members}
             change = ratings.deltas(game.teams, winner, {p: r.elo for p, r in current.items()},

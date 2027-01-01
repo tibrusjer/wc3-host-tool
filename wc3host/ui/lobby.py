@@ -27,6 +27,7 @@ class LobbyPage(QWidget):
         super().__init__()
         self.engine = engine
         self._shown = None
+        self._compact = False
         self.title = QLabel("No lobby", textFormat=Qt.TextFormat.RichText)
         self.title.setObjectName("title")
         self.detail = QLabel("", textFormat=Qt.TextFormat.RichText)
@@ -61,7 +62,7 @@ class LobbyPage(QWidget):
 
         self.feed = QTextEdit(readOnly=True)
         self.feed.document().setMaximumBlockCount(1000)
-        self.input = QLineEdit(placeholderText="Chat, or a command such as .balance")
+        self.input = QLineEdit(placeholderText="Chat, or a command such as .help")
         self.input.setMaxLength(480)
         self.input.returnPressed.connect(self._say)
         right = self.side = QWidget()
@@ -108,6 +109,8 @@ class LobbyPage(QWidget):
         if lobby is self._shown and not force:
             return
         self._shown = lobby
+        self.table.setColumnHidden(2, not e.ratings)
+        self.balance.setVisible(e.ratings and not self._compact)
         if lobby is None:
             self.title.setText("No lobby")
             self.detail.setText("")
@@ -128,7 +131,7 @@ class LobbyPage(QWidget):
                 taken = sum(s.human or s.computer for s in slots)
                 size = taken + sum(s.status == SLOT_OPEN for s in slots)
                 heading += f"   {taken}/{size}"
-                if elo:
+                if elo and e.ratings:
                     heading += f"   average rating {sum(elo) / len(elo):.0f}"
             colours[len(rows)] = team_colour(team)
             rows.append((None, [heading]))
@@ -152,8 +155,9 @@ class LobbyPage(QWidget):
                 s.region.upper(), notes_text(h)]
 
     def set_compact(self, on: bool) -> None:
+        self._compact = on
         self.side.setVisible(not on)
-        self.balance.setVisible(not on)
+        self.balance.setVisible(self.engine.ratings and not on)
         self.close_lobby.setVisible(not on)
         for column in (3, 4):
             self.table.setColumnHidden(column, on)
@@ -170,7 +174,8 @@ class LobbyPage(QWidget):
         menu = QMenu(self)
         if slot.human:
             name = slot.name
-            menu.addAction("Set rating…", lambda: self._set_rating(name))
+            if e.ratings:
+                menu.addAction("Set rating…", lambda: self._set_rating(name))
             menu.addAction("Note…", lambda: self._note(name))
             if not slot.is_self:
                 menu.addSeparator()

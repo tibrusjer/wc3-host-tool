@@ -113,6 +113,14 @@ class Engine:
         return self.config.profile
 
     @property
+    def ratings(self) -> bool:
+        return self.config.settings.ratings
+
+    def set_winner(self, game_id: int, team: int) -> None:
+        self.store.rate(game_id, team, count=self.ratings)
+        self.on_ratings()
+
+    @property
     def managing(self) -> bool:
         """True when we are host of the open lobby and may change it."""
         return self.phase is Phase.LOBBY and self.lobby is not None and self.lobby.is_host
@@ -267,6 +275,8 @@ class Engine:
 
     def balance_now(self, then_start: bool = False) -> bool:
         """Start moving players. False when the lobby has nothing to balance."""
+        if not self.ratings:
+            return False
         if not self.managing:
             return False
         group = self.group
@@ -488,7 +498,7 @@ class Engine:
 
     def _arm_from_profile(self) -> None:
         p = self.profile
-        self.auto_balance = p.auto_balance
+        self.auto_balance = p.auto_balance and self.ratings
         self.auto_start = {"full": "full", "players": p.start_players}.get(p.start_mode)
 
     def _roster_changed(self) -> None:
@@ -550,7 +560,7 @@ class Engine:
             self.kick(slot.name, ban["reason"] or "banned", ban=True)
             return
         p = self.profile
-        if (p.min_elo or p.min_games) and not self.store.is_admin(slot.name):
+        if self.ratings and (p.min_elo or p.min_games) and not self.store.is_admin(slot.name):
             r = self.store.rating(slot.name, self.group)
             if r.elo < p.min_elo:
                 self.kick(slot.name, f"rating {r.elo:.0f} is below {p.min_elo}")
@@ -650,7 +660,8 @@ class Engine:
     def _fill(self, template: str, name: str = "") -> str:
         rating = self.store.rating(name, self.group)
         for token, value in {
-            "{elo}": f"{rating.elo:.0f}", "{games}": str(rating.games),
+            "{elo}": f"{rating.elo:.0f}" if self.ratings else "-",
+            "{games}": str(rating.games if self.ratings else self.store.history(name).games),
             "{players}": str(len(self.lobby.players)), "{slots}": str(self.lobby.capacity),
             "{map}": self.lobby.map_name, "{name}": protocol.short_name(name),
         }.items():
@@ -873,9 +884,8 @@ class Engine:
         game = self.store.game(game_id or self._game_id)
         if (self.config.settings.auto_apply_results and game.status == "pending"
                 and game.suggested is not None):
-            self.store.rate(game.id, game.suggested)
             self.on_log(f"Result recorded: {game.labels.get(game.suggested)} won")
-            self.on_ratings()
+            self.set_winner(game.id, game.suggested)
 
     # Clock ---------------------------------------------------------------
     def tick(self) -> None:

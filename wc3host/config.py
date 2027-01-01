@@ -37,9 +37,13 @@ class Profile:
     rating_group: str = ""  # empty: derived from the map name
     min_elo: int = 0
     min_games: int = 0
-    welcome: str = "Welcome {name}! Rating {elo} ({games} games). Type .help for commands."
+    welcome: str = "Welcome {name}! Type .help for commands."
     announcement: str = ""
     announcement_minutes: int = 3
+
+
+# The standard text while ratings were always on.
+_OLD_WELCOME = "Welcome {name}! Rating {elo} ({games} games). Type .help for commands."
 
 
 @dataclass
@@ -52,6 +56,7 @@ class Settings:
     auto_apply_results: bool = False
     alerts: bool = True
     discord_url: str = ""
+    ratings: bool = False  # Elo, balancing by it and entry limits; the host opts in
     split_modes: bool = True
     check_maps: bool = True
     favourites: list[str] = field(default_factory=list)  # map paths
@@ -87,6 +92,9 @@ class Config:
                 self.settings = _load(Settings, raw.get("settings"))
                 loaded = {str(k): _load(Profile, v) for k, v in raw.get("profiles", {}).items()}
                 self.profiles = loaded or self.profiles
+                for p in self.profiles.values():
+                    if p.welcome == _OLD_WELCOME:
+                        p.welcome = Profile().welcome
                 self.remembered = {str(k): _load(Profile, v)
                                    for k, v in raw.get("remembered", {}).items()}
             except (ValueError, AttributeError):

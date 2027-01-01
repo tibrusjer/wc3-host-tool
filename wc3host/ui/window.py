@@ -110,6 +110,7 @@ class MainWindow(QMainWindow):
         self.tray.show()
         self.setWindowIcon(app_icon())
         self.settings.changed.connect(self._check_link)
+        self.settings.ratings_changed.connect(self._ratings_switched)
         self.settings.maps_changed.connect(self.hosting.scan)
         self.hosting.changed.connect(lambda: self.lobby.refresh(force=True))
         self.online = OpenLobbies(self)
@@ -171,7 +172,7 @@ class MainWindow(QMainWindow):
         self.status.setText(offline_status(
             monotonic() - self._running_since if running else None, self._linked)
             if offline else e.status())
-        color = {Phase.OFFLINE: "#c25b56", Phase.IDLE: "#93a0b4"}.get(e.phase, "#69b36b")
+        color = "#c25b56" if e.phase is Phase.OFFLINE else "#69b36b"
         self.dot.setStyleSheet(f"color: {color}; font-size: 14pt;")
         self.launch.setVisible(offline and not running and not self.compact)
         self.host.setText("Stop hosting" if e.hosting else "Start hosting")
@@ -258,6 +259,12 @@ class MainWindow(QMainWindow):
     def _log(self, text: str) -> None:
         self.latest.setText(text)
         self.lobby.log(text)
+
+    def _ratings_switched(self) -> None:
+        if not self.engine.ratings:
+            self.engine.auto_balance = False
+        self.hosting.show_ratings()
+        self._ratings_changed()
 
     def _ratings_changed(self) -> None:
         self.players.refresh()

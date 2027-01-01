@@ -39,14 +39,16 @@ class PlayersPage(QWidget):
         self.groups.activated.connect(lambda _i: self._show_people())
         top = QHBoxLayout()
         top.addWidget(self.search, 1)
-        top.addWidget(QLabel("Ratings for"))
+        self.groups_label = QLabel("Ratings for")
+        top.addWidget(self.groups_label)
         top.addWidget(self.groups)
 
         self.people = Table(["Player", "Rating", "Wins", "Losses", "Played", "Last game", "Notes"])
         for column, width in enumerate((240, 70, 60, 65, 65, 100)):
             self.people.setColumnWidth(column, width)
         self.people.itemSelectionChanged.connect(self._person_selected)
-        self.people.itemDoubleClicked.connect(lambda _i: self._set_rating())
+        self.people.itemDoubleClicked.connect(
+            lambda _i: self._set_rating() if self.engine.ratings else self._edit_note())
         self.rating = button("Set rating…", self._set_rating)
         self.ban = button("Ban…", self._toggle_ban)
         self.admin = button("Make admin", self._toggle_admin)
@@ -71,6 +73,13 @@ class PlayersPage(QWidget):
         return part
 
     def refresh(self) -> None:
+        on = self.engine.ratings
+        for w in (self.groups, self.groups_label, self.rating):
+            w.setVisible(on)
+        for column in (1, 2, 3):
+            self.people.setColumnHidden(column, not on)
+        self.winner_hint.setText("Ratings change when you confirm who won." if on else
+                                 "Setting the winner teaches the tool which results to trust.")
         names, current = self.engine.store.groups(), self.groups.currentText()
         self.groups.clear()
         self.groups.addItems(names)
@@ -181,7 +190,8 @@ class PlayersPage(QWidget):
         row.addWidget(self.details)
         row.addWidget(self.winner)
         row.addWidget(self.ignore)
-        row.addWidget(hint("Ratings change when you confirm who won."), 1)
+        self.winner_hint = hint("")
+        row.addWidget(self.winner_hint, 1)
         part = QWidget()
         layout = QVBoxLayout(part)
         layout.setContentsMargins(0, 6, 0, 0)
@@ -225,8 +235,7 @@ class PlayersPage(QWidget):
             GameDialog(game, self).show()
 
     def _rate(self, game_id: int, team: int) -> None:
-        self.engine.store.rate(game_id, team)
-        self.engine.on_ratings()
+        self.engine.set_winner(game_id, team)
 
     def _ignore(self) -> None:
         self.engine.store.ignore(self.games.selected())

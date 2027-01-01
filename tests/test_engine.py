@@ -17,6 +17,7 @@ class Rig:
         self.config = Config(tmp_path)
         self.map = tmp_path / "Test_TD_1.0.w3x"
         self.map.write_bytes(b"")
+        self.config.settings.ratings = True
         p = self.config.profile
         p.maps, p.welcome, p.lobby_name = [str(self.map)], "", "TD #{n}"
         for key, value in profile.items():
@@ -335,3 +336,31 @@ def test_reports_are_applied_unasked_only_once_proven(rig):
         r.store.rate(game, 0 if won else 1)
     game = r.store.game(play(r, False))
     assert (game.status, game.winner) == ("rated", 1)
+
+
+def test_without_ratings_nothing_is_rated_or_refused(rig):
+    r = rig(auto_balance=True, min_elo=3000, min_games=9, welcome="Hi {name} {elo} {games}")
+    r.config.settings.ratings = False
+    r.store.set_elo(ME, "test td", 2000)
+    r.store.set_elo("a#1", "test td", 2000)
+    r.open(ME, "a#1", "b#1", "c#1")
+    for text in (".balance", ".elo a 1.9k", ".teams", ".pub"):
+        r.chat(ME, text)
+    r.chat(ME, ".stats a")
+    r.chat(ME, ".help")
+    r.wait(14)
+    said = " ".join(r.said())
+    assert "a: 0 games played here" in said and "balance" not in said and "elo" not in said
+    assert "2000" not in said and "!swap" not in said
+    assert not r.sent("KickPlayerFromGameLobby") and not r.sent("SetTeam")
+    assert len(r.sent("LobbyStart")) == 1  # still starts by itself
+    r.screen("LOADING_SCREEN")
+    r.now += 900
+    r.screen("SCORE_SCREEN")
+    game = r.store.games()[0]
+    r.engine.set_winner(game.id, 1)
+    game = r.store.game(game.id)
+    assert (game.status, game.winner, game.deltas) == ("rated", 1, {})
+    assert r.store.rating("a#1", "test td").elo == 2000
+    r.store.set_details(game.id, "Mixed", {}, "test td · mixed")  # stays uncounted
+    assert r.store.game(game.id).deltas == {} and r.store.game(game.id).winner == 1

@@ -4,7 +4,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QCheckBox
 
 from wc3host.config import Config
 from wc3host.engine import Engine
@@ -61,6 +61,7 @@ def test_ticking_rotates_and_double_click_picks_one(window):
 
 
 def test_players_combines_ratings_bans_and_admins(window):
+    window.engine.config.settings.ratings = True
     store, page = window.engine.store, window.players
     store.set_elo("Rated#1", "a", 1700)
     store.ban("Bad#2", "afk")
@@ -83,6 +84,7 @@ def test_players_combines_ratings_bans_and_admins(window):
 
 def test_lobby_is_grouped_by_named_and_coloured_teams(window):
     window.engine.connected()
+    window.engine.config.settings.ratings = True
     window.engine.store.set_elo("A#1", "x", 1700)
     people = [("Me#1", 0), (None, 1), ("A#1", 0), ("B#1", 1), ("C#1", 24)]
     window.engine.handle({"messageType": "GameLobbySetup", "payload": {
@@ -129,3 +131,34 @@ def test_leavers_are_banned_only_after_a_yes(window):
     window._ask_about_leavers(leaves, 1200)
     window.findChildren(LeaverDialog)[-1].ban.click()
     assert [(b["name"], b["reason"]) for b in store.bans()] == [("First#1", "left early at 5:00 of 20:00")]
+
+
+def test_ratings_are_opt_in(window):
+    page, people, form = window.hosting, window.players.people, window.hosting.game_form
+    settings = window.engine.config.settings
+    assert settings.ratings is False
+
+    def shown():
+        window.refresh()
+        return (not window.lobby.table.isColumnHidden(2), not window.lobby.balance.isHidden(),
+                "average" in window.lobby.table.item(0, 0).text(), not people.isColumnHidden(1),
+                not window.players.rating.isHidden(), not window.players.groups.isHidden(),
+                form.isRowVisible(page.balance), not page.limits.isHidden(), "{elo}" in page.fields.text())
+    window.engine.connected()
+    lobby(window)
+    assert not any(shown())
+    box = next(b for b in window.settings.findChildren(QCheckBox) if b.text().startswith("Rate players"))
+    box.setChecked(True)
+    assert all(shown()) and Config(window.engine.config.path.parent).settings.ratings
+    box.setChecked(False)
+    assert not any(shown())
+    window._toggle_compact()
+    window._toggle_compact()
+    assert window.lobby.balance.isHidden()
+
+
+def test_the_dot_is_green_as_soon_as_the_game_is_connected(window):
+    assert "#c25b56" in window.dot.styleSheet()
+    window.engine.connected()
+    window.refresh()
+    assert window.status.text() == "Connected" and "#69b36b" in window.dot.styleSheet()

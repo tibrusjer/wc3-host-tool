@@ -315,7 +315,8 @@ class HostingPage(QWidget):
         form.addRow("Start the game", self.start)
         self.players = self._number("start_players", 1, 24)
         form.addRow("Players needed", self.players)
-        form.addRow("", self._check("auto_balance", "Balance teams by rating first"))
+        self.game_form, self.balance = form, self._check("auto_balance", "Balance teams by rating first")
+        form.addRow("", self.balance)
         form.addRow("", self._check("rehost", "Host the next lobby after each game"))
         form.addRow("", self._check("private", "Private game"))
 
@@ -345,6 +346,7 @@ class HostingPage(QWidget):
         form.addRow("", hint("Both need referees or full observers below."))
 
         form = self._group(layout, "Who may join")
+        self.limits = form.parentWidget()
         form.addRow("Minimum rating", self._number("min_elo", 0, 5000))
         form.addRow("Minimum games recorded", self._number("min_games", 0, 1000))
         group = self._text("rating_group")
@@ -356,7 +358,8 @@ class HostingPage(QWidget):
         form.addRow("Welcome", self._text("welcome"))
         form.addRow("Repeated message", self._text("announcement"))
         form.addRow("Repeat every", self._number("announcement_minutes", 1, 60, " min"))
-        form.addRow("", hint("{name} {elo} {games} {players} {slots} {map} are filled in."))
+        self.fields = hint("")
+        form.addRow("", self.fields)
 
         form = self._group(layout, "Game settings")
         form.addRow("Speed", self._choice("speed", list(zip(protocol.SPEEDS, range(3)))))
@@ -421,6 +424,14 @@ class HostingPage(QWidget):
         self._derived()
         self.changed.emit()
 
+    def show_ratings(self) -> None:
+        """Options that need ratings are only there while the host uses them."""
+        on = self.config.settings.ratings
+        self.game_form.setRowVisible(self.balance, on)
+        self.limits.setVisible(on)
+        self.fields.setText("{name} " + ("{elo} " if on else "")
+                            + "{games} {players} {slots} {map} are filled in.")
+
     def _derived(self) -> None:
         p = self.config.profile
         title = Path(p.maps[0]).stem if p.maps else "Map"
@@ -443,6 +454,7 @@ class HostingPage(QWidget):
         self.profiles.addItems(sorted(self.config.profiles, key=str.casefold))
         self.profiles.setCurrentText(self.config.settings.active_profile)
         self._show_values()
+        self.show_ratings()
         self._filter()
         self._derived()
 
