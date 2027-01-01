@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
                                QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QStyledItemDelegate,
                                QVBoxLayout, QWidget)
 
-from .. import autopick, mapinfo, maps, protocol
+from .. import mapinfo, maps, protocol
 from ..config import Config, Profile, expand_lobby_name, numbered
 from .widgets import button, hint
 
@@ -79,6 +79,9 @@ class HostingPage(QWidget):
     """Edits the active profile. Every change is written at once."""
     changed = Signal()
     check_online = Signal()
+    scanned = Signal()
+    search_online = Signal(str)
+    open_page = Signal(str)
     news = Signal(str)  # a newer version, told once
 
     def __init__(self, config: Config):
@@ -147,6 +150,10 @@ class HostingPage(QWidget):
         line.setContentsMargins(0, 0, 0, 0)
         line.addWidget(self.newer, 1)
         line.addWidget(self.switch)
+        self.find = button("Find it", self._find_online)
+        line.addWidget(self.find)
+        self.page = button("", self._open_page, primary=True)
+        line.addWidget(self.page)
         layout.addWidget(self.current)
         layout.addWidget(self.about)
         layout.addWidget(self.update_row)
@@ -182,6 +189,7 @@ class HostingPage(QWidget):
             self._filter()
         self.count.setText(f"{len(files)} maps")
         self._show_update()
+        self.scanned.emit()
 
     # Newer versions
     def _check_updates(self) -> None:
@@ -215,16 +223,39 @@ class HostingPage(QWidget):
         self.update_row.setVisible(newer is not None)
         if newer is None:
             return
-        _path, name, local = newer
+        path, name, local = newer
+        page = mapinfo.cached(Path(path)).page
         name = name.replace("_", " ")
         text = (f"<b>{escape(name)}</b> is in your maps folder." if local else
-                f"<b>{escape(name)}</b> is being hosted online. Join a lobby with it once and "
-                "Warcraft III downloads it.")
+                f"<b>{escape(name)}</b> is out." + (
+                    "" if page else " Look online, or join a lobby with it to get it."))
         self.newer.setText(text)
         self.switch.setVisible(local is not None)
+        self.find.setVisible(local is None and page is None)
+        self.page.setVisible(local is None and page is not None)
+        if page:
+            self.page.setText(f"Open {page[0]}")
+            self.page.setToolTip(page[1])
         if name not in self._told:
             self._told.add(name)
             self.news.emit(f"Newer map version: {name}")
+
+    def _find_online(self) -> None:
+        newer = self._newer()
+        if newer:
+            self.search_online.emit(maps.rating_group(newer[1]))
+
+    def _open_page(self) -> None:
+        newer = self._newer()
+        page = mapinfo.cached(Path(newer[0])).page if newer else None
+        if page:
+            self.open_page.emit(page[1])
+
+    def file_names(self) -> set[str]:
+        return {f.path.name.casefold() for f in self._files}
+
+    def host_map(self, path: str) -> None:
+        self._set_maps([path])
 
     def _switch_version(self) -> None:
         newer = self._newer()
@@ -325,11 +356,6 @@ class HostingPage(QWidget):
         form.addRow("Start the game", self.start)
         self.players = self._number("start_players", 1, 24)
         form.addRow("Players needed", self.players)
-        self.pick = self._choice("pick_mode", [("I choose it myself", ""), *((m, m) for m in autopick.MODES)])
-        self.pick_hint = hint("Clicks the mode for you when you are red (the first slot) and the game is in "
-                              "front. Blizzard's rules forbid automated input, so this is at your own risk.")
-        form.addRow("Game mode", self.pick)
-        form.addRow("", self.pick_hint)
         self.game_form, self.balance = form, self._check("auto_balance", "Balance teams by rating first")
         form.addRow("", self.balance)
         form.addRow("", self._check("rehost", "Host the next lobby after each game"))
@@ -474,9 +500,6 @@ class HostingPage(QWidget):
         self.number.setChecked(on)
         self.number.blockSignals(False)
         self.next_number.setVisible(on)
-        picks = any(autopick.supports(Path(m).stem) for m in p.maps)
-        self.game_form.setRowVisible(self.pick, picks)
-        self.game_form.setRowVisible(self.pick_hint, picks and bool(p.pick_mode))
         self.players.setEnabled(p.start_mode == "players")
         self.group.setPlaceholderText(maps.rating_group(title) if p.maps else "")
 

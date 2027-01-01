@@ -10,12 +10,31 @@ from .mpq import Archive
 from .protocol import plain
 
 
+# Anybody can write any link into a map, so only pages of these sites are ever offered.
+_SITES = (("Hive Workshop", r"hiveworkshop\.com/(?:threads|resources|bundles|repositories)/[\w.%/-]+"),
+          ("Epic War", r"epicwar\.com/maps/\d+"),
+          ("W3Reforged", r"maps\.w3reforged\.com/[\w.%/-]+"),
+          ("wc3maps.com", r"wc3maps\.com/map/[\w.%/-]+"),
+          ("Discord", r"discord\.gg/[\w-]+|discord\.com/invite/[\w-]+"))
+
+
+def find_page(text: str) -> tuple[str, str] | None:
+    """(site, address) of the download page or Discord that a map's description names."""
+    for site, pattern in _SITES:
+        found = re.search(rf"(?<![\w.@/-])(?:https?://)?(?:www\.)?({pattern})", text, re.I)
+        if found:
+            return site, "https://" + ("www." if site in ("Hive Workshop", "Epic War") else "") \
+                + found[1].rstrip(".-")
+    return None
+
+
 @dataclass(frozen=True)
 class MapInfo:
     title: str = ""
     author: str = ""
     players: int = 0  # slots for humans
     teams: tuple[tuple[str, int], ...] = field(default=())  # (name, slots for humans)
+    page: tuple[str, str] | None = None  # (site, address) where the author publishes it
 
     @property
     def layout(self) -> str:
@@ -67,7 +86,8 @@ def parse_info(data: bytes, strings: dict[int, str]) -> MapInfo:
         raise ValueError(f"unknown map version {version}")
     if version >= 28:
         r.ints(4)
-    title, author, _description, _suggested = (resolve(t) for t in r.texts(4))
+    title, author, description, _suggested = (resolve(t) for t in r.texts(4))
+    page = find_page(description)
     r.at += 8 * 4 + 4 * 4 + 2 * 4
     flags = r.int()
     # What follows differs per version, so look for the one place where a valid
@@ -82,8 +102,8 @@ def parse_info(data: bytes, strings: dict[int, str]) -> MapInfo:
             except (ValueError, struct.error, IndexError):
                 continue
             named = tuple((resolve(name), size) for name, size in teams) if flags & 0x40 else ()
-            return MapInfo(title, author, slots, named)
-    return MapInfo(title, author)
+            return MapInfo(title, author, slots, named, page)
+    return MapInfo(title, author, page=page)
 
 
 def _sides(r: _Reader, before: int, after: int) -> tuple[int, list[tuple[str, int]]]:
@@ -138,7 +158,8 @@ def read(path: Path) -> MapInfo:
             info = parse_info(raw, _strings(archive.read("war3map.wts")))
     except (OSError, ValueError, struct.error, IndexError):
         return basic
-    return MapInfo(info.title or basic.title, info.author, info.players or basic.players, info.teams)
+    return MapInfo(info.title or basic.title, info.author, info.players or basic.players, info.teams,
+                   info.page)
 
 
 _cache: dict[tuple[str, float], MapInfo] = {}

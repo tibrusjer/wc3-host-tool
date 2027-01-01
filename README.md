@@ -35,12 +35,12 @@ To build a single `.exe`: `pip install -r requirements-dev.txt`, then
 - Map rotation, optional rehosting, numbered lobby names (#1, #2…), welcome and repeated messages
 - A profile per kind of game
 - Reads players, teams and author from the map file, and remembers your settings per map
+- Search for maps on Epic War. They are downloaded in your browser, then added with one click
 - Favourite maps, kept at the top of the list
-- Tells you about newer versions of your maps, in your maps folder and in open lobbies online
+- Tells you about newer versions of your maps, in your maps folder and in open lobbies online,
+  and opens the page where the author publishes the map, if the map names one
 - Game mode, heroes and other statistics for maps that record them (W3MMD, such as Direct Strike),
   and separate ratings per game mode
-- Direct Strike: can click your game mode (Classic, Draft or Mixed) at the start. Off by default,
-  because Blizzard's rules forbid automated input
 - Player history: how often you played together, who left early, and your own notes
 - After a game, asks whether to ban players who left three minutes or more before the end
 - Sound and Windows notifications, optional Discord messages, and a compact window that stays on top

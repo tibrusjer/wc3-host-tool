@@ -33,7 +33,6 @@ class Profile:
     start_players: int = 8
     start_delay: int = 10
     auto_balance: bool = False
-    pick_mode: str = ""  # Direct Strike: the mode to click, empty to choose by hand
     rehost: bool = False
     rehost_delay: int = 15
     rating_group: str = ""  # empty: derived from the map name
@@ -129,7 +128,7 @@ class Config:
             plain = Profile()
             known = replace(p, **{name: getattr(plain, name) for name in (
                 "lobby_name", "counter", "password", "rating_group", "min_elo", "min_games",
-                "welcome", "announcement", "pick_mode")}, start_players=players or p.start_players)
+                "welcome", "announcement")}, start_players=players or p.start_players)
         for f in fields(Profile):
             if f.name != "maps":
                 setattr(p, f.name, getattr(known, f.name))

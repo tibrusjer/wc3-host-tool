@@ -6,11 +6,12 @@ from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea,
                                QStackedWidget, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
 
-from .. import autopick, replay, system
+from .. import replay, system
 from ..config import Config
 from ..discord import Discord, lobby_message
 from ..engine import Engine, Phase
 from ..online import OpenLobbies
+from .browse import BrowsePage
 from .hosting import HostingPage
 from .leavers import LeaverDialog
 from .lobby import LobbyPage
@@ -45,6 +46,7 @@ class MainWindow(QMainWindow):
         self.hosting = HostingPage(config)
         self.players = PlayersPage(engine)
         self.settings = SettingsPage(config, demo)
+        self.browse = BrowsePage(config)
 
         self.dot = QLabel("●")
         self.status = QLabel()
@@ -56,7 +58,6 @@ class MainWindow(QMainWindow):
         self.small = button("Compact", self._toggle_compact,
                             tip="A small window that stays on top, with the lobby only")
         self.compact = False
-        self.picker, self._playing = autopick.Picker(self._log), False
         self.host = button("Start hosting", self._toggle, primary=True)
         words = QVBoxLayout()
         words.setSpacing(0)
@@ -81,7 +82,8 @@ class MainWindow(QMainWindow):
         row.addWidget(button("Install link", self.settings.install))
 
         self.tabs = QTabWidget()
-        for page, title in ((self.stage, "Host"), (self.players, "Players"),
+        for page, title in ((self.stage, "Host"), (self.browse, "Find maps"),
+                            (self.players, "Players"),
                             (self._scrolled(self.settings), "Settings")):
             self.tabs.addTab(page, title)
         center = QWidget()
@@ -119,6 +121,12 @@ class MainWindow(QMainWindow):
         self.online.failed.connect(lambda: self.hosting.online_maps(None))
         self.hosting.check_online.connect(self.online.check)
         self.hosting.news.connect(self._log)
+        self.hosting.scanned.connect(lambda: self.browse.set_owned(self.hosting.file_names()))
+        self.hosting.search_online.connect(self._find_map)
+        self.hosting.open_page.connect(self._open_map_page)
+        self.browse.noticed.connect(self._log)
+        self.browse.added.connect(lambda _path: self.hosting.scan())
+        self.browse.host.connect(self._host_map)
         self.map_timer = QTimer(self, interval=MAP_CHECK * 1000)
         self.map_timer.timeout.connect(self._check_maps)
         if not demo:
@@ -132,6 +140,19 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._tick)
         self.timer.start()
         self._tick()
+
+    def _find_map(self, words: str) -> None:
+        self.tabs.setCurrentWidget(self.browse)
+        self.browse.look_for(words)
+
+    def _open_map_page(self, url: str) -> None:
+        self.tabs.setCurrentWidget(self.browse)
+        self.browse.get_from(url)
+
+    def _host_map(self, path: str) -> None:
+        self.hosting.host_map(path)
+        self.tabs.setCurrentWidget(self.stage)
+        self.stage.setCurrentWidget(self.hosting)
 
     def _check_maps(self) -> None:
         self.hosting.scan()
@@ -152,20 +173,7 @@ class MainWindow(QMainWindow):
     def _tick(self) -> None:
         self.engine.tick()
         self._look_for_game()
-        self._pick_mode()
         self.refresh()
-
-    def _pick_mode(self) -> None:
-        playing = self.engine.phase is Phase.INGAME
-        if playing and not self._playing and not self.demo:
-            lobby, mode = self.engine.lobby, self.engine.profile.pick_mode
-            if lobby and lobby.is_host and mode and autopick.supports(
-                    lobby.map_path.replace("\\", "/").rsplit("/", 1)[-1]):
-                self.picker.start(mode)
-        elif not playing:
-            self.picker.stop()
-        self._playing = playing
-        self.picker.tick()
 
     def _look_for_game(self) -> None:
         now = monotonic()

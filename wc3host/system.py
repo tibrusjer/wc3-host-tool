@@ -90,13 +90,9 @@ class _Process(ctypes.Structure):
 
 
 def is_running(program: str = "Warcraft III.exe") -> bool:
-    return bool(processes(program))
-
-
-def processes(program: str = "Warcraft III.exe") -> set[int]:
-    """Process ids from Windows' process list. The process itself is not opened."""
+    """Look the program up in Windows' process list. The process itself is not opened."""
     if sys.platform != "win32":
-        return set()
+        return False
     kernel = ctypes.WinDLL("kernel32")
     kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     for function in (kernel.Process32FirstW, kernel.Process32NextW):
@@ -104,16 +100,15 @@ def processes(program: str = "Warcraft III.exe") -> set[int]:
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     if snapshot in (None, wintypes.HANDLE(-1).value):
-        return set()
-    found = set()
+        return False
     try:
         entry = _Process(size=ctypes.sizeof(_Process))
         more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
         while more:
             if entry.name.casefold() == program.casefold():
-                found.add(entry.pid)
+                return True
             more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
-        return found
+        return False
     finally:
         kernel.CloseHandle(snapshot)
 

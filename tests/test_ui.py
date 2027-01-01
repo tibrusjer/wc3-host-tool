@@ -35,7 +35,8 @@ def lobby(window):
 
 
 def test_host_tab_follows_the_lobby_but_respects_a_manual_switch(window):
-    assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == ["Host", "Players", "Settings"]
+    assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [
+        "Host", "Find maps", "Players", "Settings"]
     assert window.stage.currentWidget() is window.hosting
     window.engine.connected()
     lobby(window)
