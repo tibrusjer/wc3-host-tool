@@ -57,6 +57,10 @@ Custom maps have no common way to report a winner. The tool records who played o
 suggests the winner when the game reports whether *you* won, or when the map writes the
 result to the replay (W3MMD statistics or win and loss codes). Confirm or correct it in the **Players** tab.
 
+Some maps report the wrong winner. Direct Strike told a host who had lost that they won. So the
+tool compares the game's report with the winners you confirm: one wrong report and it is no longer
+used for that map, and it is never applied without asking before three were right.
+
 ## How it connects
 
 Warcraft III's menus talk to the game over a local websocket. With the game's "Allow Local Files"

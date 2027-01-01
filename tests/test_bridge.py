@@ -54,7 +54,9 @@ def test_host_a_game_end_to_end(app, tmp_path):
     for name in NAMES[:3]:
         game.join(name)
     until(app, tick(lambda: engine.phase is Phase.COOLDOWN), 15)
-    until(app, lambda: store.games()[0].status == "rated")
+    until(app, lambda: store.games()[0].suggested is not None)
+    assert store.games()[0].status == "pending"  # a first report is never applied unasked
+    store.rate(store.games()[0].id, store.games()[0].suggested)
     result = store.games()[0]
     strong = [t for t, m in result.teams.items() if "DemoHost#1000" in m or NAMES[0] in m]
     assert len(strong) == 2  # the two strong players were separated

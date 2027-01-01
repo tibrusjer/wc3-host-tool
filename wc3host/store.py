@@ -10,6 +10,7 @@ from pathlib import Path
 from . import ratings
 
 MODE = " · "  # between map and game mode in a rating group
+PROVEN_REPORTS = 3  # right reports before the game's word is applied unasked
 SAME_RESULTS = 6  # confirmed games before a statistic may suggest a winner
 
 SCHEMA = """
@@ -73,6 +74,10 @@ class Store:
         for column in ("base", "mode", "stats"):
             if column not in have:
                 self.db.execute(f"ALTER TABLE games ADD COLUMN {column} TEXT")
+        if "reported" not in have:
+            with self.db:  # until now every suggestion came from the game's report
+                self.db.execute("ALTER TABLE games ADD COLUMN reported INTEGER")
+                self.db.execute("UPDATE games SET reported=suggested")
         with self.db:  # games recorded before player history existed
             for row in self.db.execute(
                     "SELECT id, teams FROM games WHERE id NOT IN (SELECT game FROM seats)").fetchall():
@@ -269,6 +274,21 @@ class Store:
                 self.db.execute("UPDATE games SET status='pending' WHERE id=?", (game_id,))
         if game.status == "rated":
             self.rate(game_id, game.winner)
+
+    def report(self, game_id: int, winner: int) -> tuple[bool, bool]:
+        """Keep the winner the game reports. Returns (worth suggesting, proven).
+
+        Some maps end every game the same way for the host whoever won, so the report
+        is held against the results confirmed for the same map.
+        """
+        with self.db:
+            self.db.execute("UPDATE games SET reported=? WHERE id=?", (winner, game_id))
+        right, wrong = self.db.execute(
+            "SELECT total(reported=winner), total(reported<>winner) FROM games "
+            "WHERE status='rated' AND reported IS NOT NULL AND id<>? "
+            "AND coalesce(base,grp)=(SELECT coalesce(base,grp) FROM games WHERE id=?)",
+            (game_id, game_id)).fetchone()
+        return not wrong, not wrong and right >= PROVEN_REPORTS
 
     def last_mode(self, base: str) -> str:
         row = self.db.execute("SELECT mode FROM games WHERE coalesce(base,grp)=? AND mode<>'' "

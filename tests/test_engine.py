@@ -302,3 +302,36 @@ def test_welcome_and_bad_payloads(rig):
                      "GameList", "UpdateScoreInfo", "SetGlueScreen", "Nope"):
             r.engine.handle({"messageType": kind, "payload": payload})
     assert r.engine.phase is Phase.LOBBY
+
+
+def play(r, won):
+    """One hosted game, up to the game's own report. Returns its id."""
+    r.roster(ME, "a#1", "b#1", "c#1", name=f"G{r.now}")
+    r.event("UpdateUserInfo", user={"battleTag": ME})
+    r.screen("LOADING_SCREEN")
+    r.now += 900
+    r.screen("SCORE_SCREEN")
+    r.event("UpdateScoreInfo", scoreInfo={"localPlayerWon": won})
+    return r.store.games()[0].id
+
+
+def test_a_map_that_reports_wrong_winners_is_not_believed_again(rig):
+    r = rig(rehost=False)
+    r.engine.connected()
+    r.config.settings.auto_apply_results = True
+    first = play(r, True)
+    assert (r.store.game(first).status, r.store.game(first).suggested) == ("pending", 0)
+    r.store.rate(first, 1)  # the host says the others won
+    assert r.store.game(play(r, True)).suggested is None
+
+
+def test_reports_are_applied_unasked_only_once_proven(rig):
+    r = rig(rehost=False)
+    r.engine.connected()
+    r.config.settings.auto_apply_results = True
+    for won in (True, False, True):
+        game = play(r, won)
+        assert r.store.game(game).status == "pending"
+        r.store.rate(game, 0 if won else 1)
+    game = r.store.game(play(r, False))
+    assert (game.status, game.winner) == ("rated", 1)

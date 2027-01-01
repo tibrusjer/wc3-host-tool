@@ -43,6 +43,10 @@ class Trace:
             # The essentials first: long rosters are cut off.
             first = {k: payload.get(k) for k in ("isHost", "maxTeams", "teamData")}
             detail = json.dumps({**first, **payload}, ensure_ascii=False)[:6000]
+        elif kind == "UpdateScoreInfo" and isinstance(payload, dict):
+            score = payload.get("scoreInfo")
+            won = score.get("localPlayerWon") if isinstance(score, dict) else None
+            detail = f"localPlayerWon {won if isinstance(won, bool) else None}"
         elif kind in DETAILED:
             detail = json.dumps(payload, ensure_ascii=False)[:3000]
         elif kind == "GameList" and isinstance(payload, dict):

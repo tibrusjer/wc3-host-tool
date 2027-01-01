@@ -103,6 +103,7 @@ class Engine:
         self._game_id: int | None = None
         self._game_began = 0.0
         self._game_left = False
+        self._report_proven = False
         self._score_until = 0.0
         self._reset_lobby_state()
 
@@ -769,7 +770,7 @@ class Engine:
     def _game_started(self) -> None:
         if self.phase in (Phase.INGAME, Phase.OFFLINE):
             return
-        self._game_id, self._game_left = None, False
+        self._game_id, self._game_left, self._report_proven = None, False, False
         self._game_began = self.clock()
         if self.lobby and self.phase in (Phase.LOBBY, Phase.STARTING):
             teams = self._teams()
@@ -801,7 +802,8 @@ class Engine:
             self._score_until = self.clock() + SCORE_WINDOW
             if not self._game_left:
                 self.on_game_over(self._game_id)
-            self._apply_suggestion()
+            if self._report_proven:
+                self._apply_suggestion()
         self.on_log("Left the game, it continues without you" if self._game_left
                     else f"Game over after {seconds / 60:.0f} min")
         if self.lobby:
@@ -825,8 +827,13 @@ class Engine:
         others = [t for t in game.teams if t != mine]
         if mine is None or (not won and len(others) != 1):
             return
-        self.store.suggest(self._game_id, mine if won else others[0])
-        self._apply_suggestion()
+        winner = mine if won else others[0]
+        plausible, proven = self.store.report(self._game_id, winner)
+        if game.status != "rated":
+            self.store.suggest(self._game_id, winner if plausible else None)
+            self._report_proven = proven
+            if proven:
+                self._apply_suggestion()
         self.on_games()
 
     def replay_read(self, game_id: int, replay: Replay, fresh: bool = True) -> None:
