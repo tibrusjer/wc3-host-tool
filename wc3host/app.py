@@ -9,6 +9,7 @@ from pathlib import Path
 from time import strftime
 
 from PySide6.QtCore import Qt
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__, backup, system
@@ -20,6 +21,21 @@ from .trace import Trace
 from .ui.theme import STYLE
 from .ui.window import MainWindow
 from .webui import PORT
+
+INSTANCE_KEY = "WC3HostTool-SingleInstance"
+
+
+def activate_existing(key: str = INSTANCE_KEY) -> bool:
+    """Ask an already-running instance to bring its window to the front."""
+    socket = QLocalSocket()
+    socket.connectToServer(key)
+    if not socket.waitForConnected(500):
+        return False
+    socket.write(b"show\n")
+    socket.flush()
+    socket.waitForBytesWritten(500)
+    socket.disconnectFromServer()
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -42,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
 def run(app: QApplication, folder: Path, demo: bool) -> int:
     bridge = Bridge(port=0 if demo else PORT)
     if not bridge.listening:
+        if not demo and activate_existing():
+            return 0
         QMessageBox.critical(None, "WC3 Host Tool",
                              f"Port {PORT} is in use. WC3 Host Tool is probably already running.")
         return 1
@@ -72,6 +90,21 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
         bridge.send(message, payload)
     engine = Engine(config, store, send)
     window = MainWindow(config, engine, demo)
+    server: QLocalServer | None = None
+    if not demo:
+        QLocalServer.removeServer(INSTANCE_KEY)
+        server = QLocalServer(window)
+        if server.listen(INSTANCE_KEY):
+            def _raise_window() -> None:
+                while server.hasPendingConnections():
+                    peer = server.nextPendingConnection()
+                    if peer is not None:
+                        peer.close()
+                        peer.deleteLater()
+                window._to_front()
+            server.newConnection.connect(_raise_window)
+        else:
+            server = None
     previous_hook = sys.excepthook
     handling_crash = False
 
@@ -112,6 +145,8 @@ def run(app: QApplication, folder: Path, demo: bool) -> int:
         code = app.exec()
     finally:
         sys.excepthook = previous_hook
+        if server is not None:
+            server.close()
         bridge.close()
         store.close()
         trace.close()

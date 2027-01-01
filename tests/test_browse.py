@@ -75,7 +75,9 @@ def test_from_search_to_hosting(window, folders):  # noqa: F811
     window.hosting.config.settings.maps_dir = str(mine)
     page, opened = window.browse, []
     page.watcher, page.open = downloads.Watcher(got), opened.append
-    page.search.start = lambda *a: opened.append(a)
+    def _record_search(*a):
+        opened.append(a)
+    page.search.start = _record_search
     page.look_for("fun")
     assert opened.pop() == ("fun", "time", 1)
     page.search.found.emit([epicwar.Found(5, "Fun", "Me", "4", "Fun 1.0.w3x", "1 MB", "", "3")], True)
@@ -150,7 +152,9 @@ def test_without_a_page_the_search_is_offered(window, folders):  # noqa: F811
     path = mine / "Fun 1.0.w3x"
     path.write_bytes(w3x({"war3map.w3i": w3i(31)}))
     asked = []
-    window.browse.search.start = lambda *a: asked.append(a)
+    def _record_search(*a):
+        asked.append(a)
+    window.browse.search.start = _record_search
     window.hosting._set_maps([str(path)])
     window.hosting.online_maps(["Fun 1.1.w3x"])
     assert window.hosting.page.isHidden() and not window.hosting.find.isHidden()

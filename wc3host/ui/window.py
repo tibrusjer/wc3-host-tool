@@ -344,7 +344,7 @@ class MainWindow(QMainWindow):
         # Not modal: hosting goes on while the question is open.
         dialog = LeaverDialog(leaves, length, self)
         dialog.banned.connect(lambda name, reason: self.engine.ban(name, reason, "host"))
-        self._alert("Early leavers", ", ".join(l.name for l in leaves))
+        self._alert("Early leavers", ", ".join(leave.name for leave in leaves))
         dialog.show()
 
     def _milestone(self, kind: str) -> None:
@@ -412,10 +412,10 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def _quit(self) -> None:
-        self.close()
-        app = QApplication.instance()
-        if app is not None:
-            app.quit()
+        if self.close():
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
 
     def _launch(self) -> None:
         if not system.launch_game():
@@ -423,6 +423,16 @@ class MainWindow(QMainWindow):
                                     "Battle.net was not found. Start Warcraft III yourself.")
 
     def closeEvent(self, event) -> None:
+        if not self._closing and not self.demo and (self.engine.hosting or self.engine.managing):
+            reply = QMessageBox.question(
+                self, "Close WC3 Host Tool",
+                "You are currently hosting a lobby. Close anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
         self._closing = True
         self.timer.stop()
         self.map_timer.stop()

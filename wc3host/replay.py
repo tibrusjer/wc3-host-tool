@@ -58,11 +58,11 @@ class Replay:
     def winners(self) -> set[str]:
         """Players on the winning side, or nobody when the replay does not say."""
         won = {n for n, flag in self.flags.items() if flag == "winner"}
-        won = won or {l.name for l in self.leaves if l.result == WON}
+        won = won or {leave.name for leave in self.leaves if leave.result == WON}
         if won:
             return won
         lost = ({n for n, flag in self.flags.items() if flag == "loser"}
-                or {l.name for l in self.leaves if l.result == LOST})
+                or {leave.name for leave in self.leaves if leave.result == LOST})
         left = {t for n, t in self.players.items() if n not in lost}
         if lost and len(left) == 1:
             return {n for n, t in self.players.items() if t in left}
@@ -78,7 +78,8 @@ class Replay:
 
     def early_leavers(self) -> list[Leave]:
         """Players who left at least three minutes before the end, first one first."""
-        return sorted((l for l in self.leaves if l.at <= self.length - EARLY), key=lambda l: l.at)
+        return sorted((leave for leave in self.leaves if leave.at <= self.length - EARLY),
+                      key=lambda leave: leave.at)
 
 
 def _inflate(raw: bytes) -> bytes:

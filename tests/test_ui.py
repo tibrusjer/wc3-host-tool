@@ -77,7 +77,8 @@ def test_lobby_is_grouped_by_named_and_coloured_teams(window):
     assert first == ["Horde   2/2   average rating 1600", "1", "3",
                      "Team 2   1/2   average rating 1500", "2", "4", "Observers", "5"]
     assert table.columnSpan(0, 0) == table.columnCount() and table.columnSpan(1, 0) == 1
-    colour = lambda r: table.item(r, 0).foreground().color().name()
+    def colour(r):
+        return table.item(r, 0).foreground().color().name()
     assert colour(0) == colour(1) != colour(3)
     assert not table.item(0, 0).flags() & Qt.ItemFlag.ItemIsSelectable
     window.engine.handle({"messageType": "MultiplayerGameLeave", "payload": {}})

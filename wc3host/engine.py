@@ -943,13 +943,13 @@ class Engine:
             return
         self.store.set_details(game_id, replay.mode, replay.stats,
                                self._with_mode(game.base, replay.mode))
-        early = [l for l in replay.early_leavers() if l.name.casefold() != self.self_name.casefold()]
+        early = [leave for leave in replay.early_leavers() if leave.name.casefold() != self.self_name.casefold()]
         for leave in early:
             self.store.mark_early(game_id, leave.name)
             if fresh:
                 self.on_log(f"{leave.name} left early, at {clock_text(leave.at)} "
                             f"of {clock_text(replay.length)}")
-        ask = [l for l in early if not self.store.ban_for(l.name)]
+        ask = [leave for leave in early if not self.store.ban_for(leave.name)]
         if ask and fresh:
             self.on_early_leavers(ask, replay.length)
         won = {n.casefold() for n in replay.winners()}

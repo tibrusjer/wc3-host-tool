@@ -5,8 +5,6 @@ import os
 import struct
 import zlib
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
 import pytest
 from PySide6.QtWidgets import QApplication
 
@@ -15,6 +13,10 @@ from wc3host.config import Config
 from wc3host.engine import Engine
 from wc3host.store import Store
 from wc3host.ui.window import MainWindow
+
+
+def pytest_configure(config):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ME = "Host#1"
 INIT = [f"init pid {i} {n}" for i, n in enumerate(("A#1", "B#1", "C#1", "D#1"))]

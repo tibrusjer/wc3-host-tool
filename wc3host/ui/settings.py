@@ -110,15 +110,17 @@ class SettingsPage(QWidget):
         form.addRow(row)
         form.addRow(self._check("check_app", "Look on GitHub for a new version when the tool starts"))
 
-        self.open = lambda url: QDesktopServices.openUrl(QUrl(url))
+        self.open = self._open_url
         row = QHBoxLayout()
         row.addWidget(button("Report a problem", lambda: self.open(report.issue_url()),
                              tip="Opens a new report on GitHub in your browser"))
         row.addWidget(button("Save log without names…", self._save_log))
+        row.addWidget(button("Open data folder", self._open_data_folder,
+                             tip="Opens the folder containing settings, backups and logs"))
         row.addStretch()
         form.addRow(row)
-        form.addRow(hint("The log covers the time since the tool was last started, so save it before "
-                         "you close the tool. Look through it before you share it."))
+        form.addRow(hint("Saving the log uses the previous session's log automatically if you just "
+                         "restarted. Look through it before you share it."))
 
         data = QGroupBox("Backup")
         form = QFormLayout(data)
@@ -166,13 +168,23 @@ class SettingsPage(QWidget):
         place = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
         return str(Path(place, name))
 
+    def _open_url(self, url: str) -> None:
+        QDesktopServices.openUrl(QUrl(url))
+
+    def _open_data_folder(self) -> None:
+        self.open(QUrl.fromLocalFile(str(self.config.path.parent)).toString())
+
     def _save_log(self) -> None:
         name, _kind = QFileDialog.getSaveFileName(
             self, "Save log without names", self._documents("wc3host-log.txt"), "Text (*.txt)")
         if not name:
             return
         try:
-            log = (self.config.path.parent / "game.log").read_text("utf-8", "replace")
+            folder = self.config.path.parent
+            log = (folder / "game.log").read_text("utf-8", "replace")
+            prev = folder / "game.prev.log"
+            if len(log.splitlines()) <= 2 and prev.is_file() and prev.stat().st_size > 0:
+                log = prev.read_text("utf-8", "replace")
             Path(name).write_text(report.anonymous(log), "utf-8")
         except OSError as error:
             QMessageBox.warning(self, "Save log", f"The log was not saved.\n\n{error}")

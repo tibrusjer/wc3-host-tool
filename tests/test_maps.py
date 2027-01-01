@@ -137,14 +137,18 @@ def test_a_learned_winner_is_never_applied_without_asking(rig):
     r.config.settings.auto_apply_results = True
     game = r.store.start_game("L", "m", "g", TEAMS, {0: "One", 1: "Two"})
     r.store.end_game(game, 900, False)
-    r.store.learned_winner = lambda _id: (1, "Tower Fell")
+    def _learned(_id):
+        return (1, "Tower Fell")
+    r.store.learned_winner = _learned
     r.engine.replay_read(game, replay.parse(w3g(messages=STATS)))
     assert (r.store.game(game).status, r.store.game(game).suggested) == ("pending", 1)
 
 
 def test_earlier_games_are_completed_quietly(rig, tmp_path):
     r, asked = rig(), []
-    r.engine.on_early_leavers = lambda *a: asked.append(a)
+    def _record_asked(*a):
+        asked.append(a)
+    r.engine.on_early_leavers = _record_asked
     game = r.store.start_game("L", "m", "g", TEAMS, {})
     r.store.end_game(game, 900, False)
     started = r.store.game(game).started

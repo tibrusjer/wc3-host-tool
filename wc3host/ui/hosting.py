@@ -545,7 +545,15 @@ class HostingPage(QWidget):
         self.about.setText(" · ".join(filter(None, parts)))
         self.about.setVisible(any(parts))
         self.start.setItemText(0, "When the lobby is full" + (f" ({people})" if people else ""))
-        self.preview.setText("Shown as: " + expand_lobby_name(p.lobby_name, p.counter, title))
+        shown = expand_lobby_name(p.lobby_name, p.counter, title)
+        full = " ".join(
+            p.lobby_name.replace("{n}", str(p.counter))
+            .replace("{map}", title.replace("_", " "))
+            .split()
+        )
+        truncated = bool(p.lobby_name.strip()) and shown != full
+        suffix = f"  (shortened to {protocol.MAX_LOBBY_NAME_BYTES} bytes)" if truncated else ""
+        self.preview.setText("Shown as: " + shown + suffix)
         on = "{n}" in p.lobby_name  # also when typed by hand
         self.number.blockSignals(True)
         self.number.setChecked(on)

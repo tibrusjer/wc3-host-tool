@@ -36,7 +36,9 @@ def hint(text: str) -> QLabel:
 
 def no_wheel(widget) -> None:
     """Scrolling a form must not accidentally change a field value."""
-    widget.wheelEvent = lambda event: event.ignore()
+    def _ignore(event) -> None:
+        event.ignore()
+    widget.wheelEvent = _ignore
 
 
 SORT_ROLE = Qt.ItemDataRole.UserRole + 2

@@ -34,7 +34,7 @@ class BrowsePage(QWidget):
         self._ready: Path | None = None  # downloaded, waiting to be added
         self._new: str | None = None  # just added
         self._watch_until = 0.0
-        self.open = lambda url: QDesktopServices.openUrl(QUrl(url))
+        self.open = self._open_url
         self.search = Search(self)
         self.search.found.connect(self._show)
         self.search.failed.connect(lambda: self._say("Epic War could not be searched. Try again later."))
@@ -94,6 +94,9 @@ class BrowsePage(QWidget):
         self.timer.timeout.connect(self._look)
         self._show([], False)
         self._say("")
+
+    def _open_url(self, url: str) -> None:
+        QDesktopServices.openUrl(QUrl(url))
 
     def _say(self, text: str) -> None:
         self.state.setText(text)

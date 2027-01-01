@@ -14,13 +14,10 @@ from wc3host.store import Store
 def test_replay_leavers():
     r = replay.parse(w3g(leaves=[(2, 300, 0xD), (3, 400, 0xD), (1, 1200, 7), (4, 1200, 7)]))
     assert r.players == {"A#1": 0, "B#1": 0, "C#1": 1, "D#1": 1} and r.length == 1200
-    assert [(l.name, l.at) for l in r.early_leavers()] == [("B#1", 300), ("C#1", 400)]
+    assert [(leave.name, leave.at) for leave in r.early_leavers()] == [("B#1", 300), ("C#1", 400)]
     assert replay.parse(w3g(leaves=[(1, 1021, 7)])).early_leavers() == []
     assert len(replay.parse(w3g(leaves=[(1, 1020, 7)])).early_leavers()) == 1  # exactly 3 minutes
     assert r.winners() == set()
-
-
-INIT = [f"init pid {i} {n}" for i, n in enumerate(("A#1", "B#1", "C#1", "D#1"))]
 
 
 @pytest.mark.parametrize("extra,winners", [
@@ -60,7 +57,9 @@ def test_replay_suggests_the_winner_and_marks_the_leaver(rig):
     over = []
     asked = []
     r.engine.on_game_over = over.append
-    r.engine.on_early_leavers = lambda leaves, _length: asked.append([l.name for l in leaves])
+    def _record_leavers(leaves, _length):
+        asked.append([leave.name for leave in leaves])
+    r.engine.on_early_leavers = _record_leavers
     r.event("UpdateUserInfo", user={"battleTag": ME})
     r.wait(11)
     r.screen("LOADING_SCREEN")
@@ -102,7 +101,9 @@ def test_joining_shows_what_is_known(rig):
 
 def test_alerts_and_milestones_fire_once(rig):
     r, alerts, steps = rig(), [], []
-    r.engine.on_alert = lambda title, _text: alerts.append(title)
+    def _record_alert(title, _text):
+        alerts.append(title)
+    r.engine.on_alert = _record_alert
     r.engine.on_milestone = steps.append
     r.open()
     r.roster(ME, "a#1", "b#1", None)

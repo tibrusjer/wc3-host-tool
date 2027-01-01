@@ -279,7 +279,6 @@ def test_store_set_details_same_group_and_rpartition():
     assert s.import_bans("a#1 bad\nb#2 worse\nbareword\n") == 2
     assert s.exact_ban("A#1") is not None and s.exact_ban("a#9") is None
     # learned_winner ignores 1000+ games from other maps
-    base_games = []
     for i in range(6):
         gid = s.start_game(f"B{i}", "m", "target", {0: ["A#1", "B#1"], 1: ["C#1", "D#1"]}, {}, "target")
         s.end_game(gid, 900, False)
@@ -287,7 +286,6 @@ def test_store_set_details_same_group_and_rpartition():
         stats = {n: {"Flag": 1.0} if (n in ("A#1", "B#1")) == (loser == 0) else {} for n in ("A#1", "B#1", "C#1", "D#1")}
         s.set_details(gid, "", stats, "target")
         s.rate(gid, 1 - loser)
-        base_games.append(gid)
     for i in range(1005):
         gid = s.start_game(f"O{i}", "o", "other", {0: ["A#1"], 1: ["B#1"]}, {}, "other")
         s.end_game(gid, 900, False)
@@ -370,7 +368,10 @@ def test_ui_plaintext_menus_and_controls(window, tmp_path, monkeypatch):
 
     # Lobby _move_player resolves by name even if slot indices shifted
     sent = []
-    window.engine._send = lambda m, p: sent.append((m, p))
+
+    def _record_send(m, p):
+        sent.append((m, p))
+    window.engine._send = _record_send
     window.engine.handle({"messageType": "SetGlueScreen", "payload": {"screen": "MAIN_MENU"}})
     window.engine.handle({"messageType": "GameLobbySetup", "payload": {
         "isHost": True, "lobbyName": "Mine", "mapData": {"mapPath": "x.w3x"}, "players": [
@@ -428,3 +429,74 @@ def test_ui_plaintext_menus_and_controls(window, tmp_path, monkeypatch):
     assert mapinfo.cached(mp).title == "V1"
     mp.write_bytes(w3x({"war3map.w3i": w3i(31)}, title="V2", players=6) + b"x")
     assert mapinfo.cached(mp).title == "V2"
+
+
+# Pre-1.1.0 release additions ---------------------------------------------------------------
+def test_close_confirmation_when_hosting(window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    window.demo = False
+    window.engine.hosting = True
+    try:
+        monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.No)
+        assert not window.close()
+        assert not window._closing
+        monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes)
+        assert window.close()
+        assert window._closing
+    finally:
+        window.demo = True
+
+
+def test_settings_open_data_folder_and_prev_log_fallback(window, tmp_path, monkeypatch):
+    from PySide6.QtCore import QUrl
+    from wc3host.ui import settings
+    opened = []
+    window.settings.open = opened.append
+    window.settings._open_data_folder()
+    assert opened == [QUrl.fromLocalFile(str(tmp_path)).toString()]
+
+    (tmp_path / "game.log").write_text("20:00:00 connected\n", "utf-8")
+    (tmp_path / "game.prev.log").write_text('20:00:00 < GameLobbySetup {"name": "OldPlayer#1"}\n', "utf-8")
+    out = tmp_path / "exported.txt"
+    monkeypatch.setattr(settings.QFileDialog, "getSaveFileName", lambda *_a: (str(out), ""))
+    window.settings._save_log()
+    text = out.read_text("utf-8")
+    assert "Name 1" in text and "OldPlayer#1" not in text
+
+
+def test_single_instance_activation():
+    from PySide6.QtNetwork import QLocalServer
+    app = QApplication.instance() or QApplication([])
+    key = f"WC3HostTool-Test-{os.getpid()}-{time.monotonic_ns()}"
+    QLocalServer.removeServer(key)
+    server = QLocalServer()
+    assert server.listen(key)
+    seen = []
+
+    def _on_conn():
+        while server.hasPendingConnections():
+            peer = server.nextPendingConnection()
+            if peer is not None:
+                peer.close()
+                peer.deleteLater()
+            seen.append(True)
+    server.newConnection.connect(_on_conn)
+    assert app_mod.activate_existing(key)
+    end = time.monotonic() + 2.0
+    while time.monotonic() < end and not seen:
+        app.processEvents()
+        time.sleep(0.005)
+    assert seen == [True]
+    server.close()
+    assert not app_mod.activate_existing(key)
+
+
+def test_lobby_name_truncation_warning(window):
+    page, profile = window.hosting, window.hosting.config.profile
+    profile.lobby_name = "Short #{n}"
+    profile.counter = 1
+    page._derived()
+    assert "shortened" not in page.preview.text()
+    profile.lobby_name = "A" * 40 + " #{n}"
+    page._derived()
+    assert "shortened to 31 bytes" in page.preview.text()
